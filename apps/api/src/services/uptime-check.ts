@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createConnection } from 'node:net'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
+import { mapConcurrent } from './map-concurrent.js'
 import { getCurrentSpaceId, getDb, schema } from '@cfdm/db'
 
 const CHECK_TIMEOUT_MS = 5000
@@ -35,24 +36,28 @@ function tcpCheck(host: string, port: number): Promise<{ ok: boolean; latencyMs:
 
 export async function runVpsUptimeChecks(): Promise<UptimeCheckResult> {
   const db = getDb()
+  const spaceId = getCurrentSpaceId()
   const rows = db
     .select()
     .from(schema.vps)
-    .where(eq(schema.vps.monitoringEnabled, 1))
+    .where(and(eq(schema.vps.spaceId, spaceId), eq(schema.vps.monitoringEnabled, 1), eq(schema.vps.status, 'active')))
     .all()
 
   let checked = 0
   let down = 0
   const newlyDown: VpsHealthTransition[] = []
   const newlyUp: VpsHealthTransition[] = []
-  const now = new Date().toISOString()
-
-  for (const row of rows) {
-    if (row.status !== 'active') continue
+  await mapConcurrent(rows, 8, async (row) => {
     const host = (row.ip || '').trim()
-    if (!host) continue
+    if (!host) return
     const port = Number(row.sshPort) || 22
     const result = await tcpCheck(host, port)
+    const now = new Date().toISOString()
+    const saved = db.update(schema.vps)
+      .set({ lastHealthStatus: result.ok ? 'up' : 'down', lastHealthCheckedAt: now })
+      .where(and(eq(schema.vps.id, row.id), eq(schema.vps.spaceId, spaceId), eq(schema.vps.monitoringEnabled, 1)))
+      .run()
+    if (!saved.changes) return
     checked++
     const status: 'up' | 'down' = result.ok ? 'up' : 'down'
     if (status === 'down') down++
@@ -67,7 +72,7 @@ export async function runVpsUptimeChecks(): Promise<UptimeCheckResult> {
 
     db.insert(schema.vpsHealthChecks)
       .values({
-        spaceId: getCurrentSpaceId(),
+        spaceId,
         id: `hc-${randomUUID()}`,
         vpsId: row.id,
         checkedAt: now,
@@ -76,15 +81,7 @@ export async function runVpsUptimeChecks(): Promise<UptimeCheckResult> {
         error: result.error ?? null,
       })
       .run()
-
-    db.update(schema.vps)
-      .set({
-        lastHealthStatus: status,
-        lastHealthCheckedAt: now,
-      })
-      .where(eq(schema.vps.id, row.id))
-      .run()
-  }
+  })
 
   return { checked, down, newlyDown, newlyUp }
 }
@@ -93,7 +90,7 @@ export function listRecentHealthChecks(vpsId: string, limit = 20) {
   return getDb()
     .select()
     .from(schema.vpsHealthChecks)
-    .where(eq(schema.vpsHealthChecks.vpsId, vpsId))
+    .where(and(eq(schema.vpsHealthChecks.spaceId, getCurrentSpaceId()), eq(schema.vpsHealthChecks.vpsId, vpsId)))
     .orderBy(desc(schema.vpsHealthChecks.checkedAt))
     .limit(limit)
     .all()

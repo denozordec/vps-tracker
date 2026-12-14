@@ -4,11 +4,11 @@ import type {
   SyncLogRow,
   BalanceLedgerRow,
 } from '@/types/entities'
-import { accountBalanceApi } from '@/lib/account'
+import { isLowBalance } from '@cfdm/shared/utils/inventory-health'
 import { isSyncApiType } from '@cfdm/shared/contracts/provider'
-import { accountSyncUiReady } from '@/lib/provider-sync'
+import { providerByIdMap } from '@/lib/provider-sync'
 import {
-  accountHasApiLedgerMismatch,
+  getBalanceMismatchAccountIds,
   getStaleSyncAccountIds,
 } from '@/lib/inventory-health'
 
@@ -21,11 +21,7 @@ export const ACCOUNT_HEALTH_LABELS: Record<AccountHealthFlag, string> = {
   'no-creds': 'Нет API-доступа',
 }
 
-export interface AccountHealthContext {
-  providers: Provider[]
-  syncLog?: SyncLogRow[]
-  balanceLedger?: BalanceLedgerRow[]
-}
+export type AccountHealthContext = Map<string, AccountHealthFlag[]>
 
 export interface AtRiskAccount {
   id: string
@@ -34,36 +30,25 @@ export interface AtRiskAccount {
   severity: 'warning' | 'destructive'
 }
 
-export function getAccountHealthFlags(
-  account: ProviderAccount,
-  ctx: AccountHealthContext,
-): AccountHealthFlag[] {
-  const provider = ctx.providers.find((p) => p.id === account.providerId)
-  const flags: AccountHealthFlag[] = []
-
-  if (isSyncApiType(provider?.apiType) && !account.apiCredentialsSet) {
-    flags.push('no-creds')
+export function accountHealthFlags(
+  accounts: ProviderAccount[],
+  providers: Provider[],
+  syncLog: SyncLogRow[],
+  ledger: BalanceLedgerRow[],
+): AccountHealthContext {
+  const providerById = providerByIdMap(providers)
+  const stale = new Set(getStaleSyncAccountIds(accounts, providers, syncLog))
+  const mismatches = new Set(getBalanceMismatchAccountIds(accounts, ledger))
+  const result: AccountHealthContext = new Map()
+  for (const a of accounts) {
+    const flags: AccountHealthFlag[] = []
+    if (isSyncApiType(providerById.get(a.providerId)?.apiType) && !a.apiCredentialsSet) flags.push('no-creds')
+    if (stale.has(a.id)) flags.push('stale-sync')
+    if (isLowBalance(a)) flags.push('low-balance')
+    if (mismatches.has(a.id)) flags.push('balance-mismatch')
+    result.set(a.id, flags)
   }
-
-  const staleIds = new Set(getStaleSyncAccountIds([account], ctx.providers, ctx.syncLog ?? []))
-  if (staleIds.has(account.id)) flags.push('stale-sync')
-
-  const ext = account as ProviderAccount & { balanceAlertBelow?: number | null }
-  const threshold = Number(ext.balanceAlertBelow ?? 0)
-  const balance = accountBalanceApi(account)
-  if (Number.isFinite(threshold) && threshold > 0 && balance != null && balance < threshold) {
-    flags.push('low-balance')
-  }
-
-  if (ctx.balanceLedger && accountHasApiLedgerMismatch(account, ctx.balanceLedger)) {
-    flags.push('balance-mismatch')
-  }
-
-  return flags
-}
-
-export function accountHasHealthIssues(account: ProviderAccount, ctx: AccountHealthContext): boolean {
-  return getAccountHealthFlags(account, ctx).length > 0
+  return result
 }
 
 export function buildAtRiskAccounts(
@@ -71,34 +56,14 @@ export function buildAtRiskAccounts(
   providers: Provider[],
   syncLog: SyncLogRow[] = [],
 ): AtRiskAccount[] {
-  const ctx: AccountHealthContext = { providers, syncLog }
+  const stale = new Set(getStaleSyncAccountIds(accounts, providers, syncLog))
   const rows: AtRiskAccount[] = []
   for (const a of accounts) {
-    const flags = getAccountHealthFlags(a, ctx)
-    if (flags.includes('low-balance')) {
+    if (isLowBalance(a)) {
       rows.push({ id: a.id, name: a.name, reason: ACCOUNT_HEALTH_LABELS['low-balance'], severity: 'destructive' })
-    } else if (flags.includes('stale-sync')) {
+    } else if (stale.has(a.id)) {
       rows.push({ id: a.id, name: a.name, reason: ACCOUNT_HEALTH_LABELS['stale-sync'], severity: 'warning' })
     }
   }
   return rows
-}
-
-export function countAccountsWithIssues(
-  accounts: ProviderAccount[],
-  ctx: AccountHealthContext,
-): number {
-  return accounts.filter((a) => accountHasHealthIssues(a, ctx)).length
-}
-
-export function countLowBalanceAccounts(
-  accounts: ProviderAccount[],
-  ctx: AccountHealthContext,
-): number {
-  return accounts.filter((a) => getAccountHealthFlags(a, ctx).includes('low-balance')).length
-}
-
-export function isAccountSyncable(account: ProviderAccount, providers: Provider[]): boolean {
-  const provider = providers.find((p) => p.id === account.providerId)
-  return accountSyncUiReady(account, provider)
 }

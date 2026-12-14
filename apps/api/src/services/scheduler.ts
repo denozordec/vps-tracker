@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { getDb, getSqlite, pruneOldLogs, schema, runWithSpaceAsync, MAIN_SPACE_ID } from '@cfdm/db'
 import { settingsRepository } from '@cfdm/db/repositories/settings'
 
@@ -28,7 +28,6 @@ let cfdmSyncInFlight = false
 let retentionIntervalId: ReturnType<typeof setInterval> | null = null
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000
 
-type AccountRow = typeof schema.providerAccounts.$inferSelect
 type SettingsRow = typeof schema.settings.$inferSelect
 
 interface SyncableAccountEntry {
@@ -38,15 +37,7 @@ interface SyncableAccountEntry {
 
 function getSyncableAccounts(spaceId: string): SyncableAccountEntry[] {
   const db = getDb()
-  const rows = db
-    .all<AccountRow>(sql`
-      SELECT pa.* FROM provider_accounts pa
-      INNER JOIN providers p ON p.id = pa.providerId
-      WHERE pa.spaceId = ${spaceId}
-        AND lower(trim(COALESCE(p.apiType, ''))) IN ('billmanager', '4vps', 'macloud', 'vdsina', 'veesp', 'ruvds')
-        AND length(trim(COALESCE(p.apiBaseUrl, ''))) > 0
-        AND pa.apiCredentials IS NOT NULL AND length(trim(pa.apiCredentials)) > 0
-    `)
+  const rows = db.select().from(schema.providerAccounts).where(eq(schema.providerAccounts.spaceId, spaceId)).all()
   const providers = db
     .select()
     .from(schema.providers)
@@ -55,7 +46,9 @@ function getSyncableAccounts(spaceId: string): SyncableAccountEntry[] {
   const providerById = new Map(providers.map((p) => [p.id, p]))
   return rows
     .map((a) => {
-      const resolved = resolveSyncAccount(a, providerById.get(a.providerId))
+      const provider = providerById.get(a.providerId)
+      if (!provider?.apiBaseUrl?.trim() || !provider.apiType?.trim()) return null
+      const resolved = resolveSyncAccount(a, provider)
       return resolved ? { account: resolved.account, apiType: resolved.apiType } : null
     })
     .filter((e): e is SyncableAccountEntry => e != null)
@@ -165,7 +158,7 @@ async function scheduledSync(): Promise<void> {
             if (
               settings.notifyLowBalanceEnabled &&
               threshold != null &&
-              Number.isFinite(Number(threshold)) &&
+              Number.isFinite(Number(threshold)) && Number(threshold) > 0 &&
               apiBal != null &&
               Number.isFinite(Number(apiBal)) &&
               Number(apiBal) < Number(threshold)

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, between, count, desc, eq } from 'drizzle-orm'
 import { getDb, schema } from '../index.js'
 import { getCurrentSpaceId, MAIN_SPACE_ID } from '../space-context.js'
 
@@ -51,6 +51,13 @@ function stateKeyForSpace(key: string, spaceId: string): string {
 }
 
 export const notificationRepository = {
+  countFailedSince(from: Date, until: Date): number {
+    const { spaceId, status, createdAt } = schema.notificationLog
+    return getDb().select({ n: count() }).from(schema.notificationLog)
+      .where(and(eq(spaceId, getCurrentSpaceId()), eq(status, 'failed'), between(createdAt, from.toISOString(), until.toISOString())))
+      .get()?.n ?? 0
+  },
+
   listRecent(limit = 50): NotificationLogRow[] {
     const spaceId = getCurrentSpaceId()
     const rows = getDb()

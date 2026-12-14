@@ -6,14 +6,13 @@ import { SelectField } from '@/components/select-field'
 import type { ZodType } from 'zod'
 import { paymentSchema, type PaymentFormValues } from '@/lib/schemas'
 import type { PaymentType, Provider, ProviderAccount, Vps } from '@/types/entities'
-import { paymentTypeLabel } from '@/lib/format'
+import { localDateKey, paymentTypeLabel } from '@/lib/format'
 import { accountSelectLabel, providerByIdMap } from '@/lib/billmanager'
 
-const TODAY = new Date().toISOString().slice(0, 10)
 
 const EMPTY: PaymentFormValues = {
   type: 'provider_balance_topup',
-  date: TODAY,
+  date: '',
   amount: 0,
   currency: 'RUB',
   providerAccountId: '',
@@ -37,7 +36,7 @@ export function paymentFormDefaults(
   fallbackAccountId = '',
 ): PaymentFormValues {
   if (!edit) {
-    return { ...EMPTY, providerAccountId: fallbackAccountId }
+    return { ...EMPTY, date: localDateKey(), providerAccountId: fallbackAccountId }
   }
   return { ...EMPTY, ...edit, vpsId: edit.vpsId ?? '' }
 }

@@ -1,3 +1,4 @@
+import { normalizeRatesPayload } from '@cfdm/shared/utils/billing'
 import { queryClient } from '../lib/queryClient'
 import { api } from '../lib/api-client'
 import { getStoredSpaceId } from '../lib/space'
@@ -12,8 +13,9 @@ export const snapshotQueryOptions = (spaceId?: string | null) => {
   const id = spaceId === undefined ? getStoredSpaceId() : spaceId
   return {
     queryKey: snapshotKeys.space(id),
-    queryFn: () => api.fetchData(),
+    queryFn: () => api.fetchData(id),
     staleTime: 30_000,
+    refetchInterval: 30_000,
   }
 }
 
@@ -39,22 +41,15 @@ export const ratesKeys = {
   all: ['rates'] as const,
 }
 
-export const ratesQueryOptions = (ratesUrl?: string) => ({
-  queryKey: ratesKeys.all,
+export const ratesQueryOptions = (ratesUrl?: string, spaceId = getStoredSpaceId()) => ({
+  queryKey: [...ratesKeys.all, spaceId, ratesUrl] as const,
   queryFn: async () => {
     if (!ratesUrl) return null
-    const proxyUrl = `/api/rates-proxy?url=${encodeURIComponent(ratesUrl)}`
-    try {
-      const res = await fetch(proxyUrl)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return await res.json()
-    } catch {
-      const direct = await fetch(ratesUrl)
-      if (!direct.ok) throw new Error(`HTTP ${direct.status}`)
-      return await direct.json()
-    }
+    const raw = await api.get<unknown>(`rates-proxy?url=${encodeURIComponent(ratesUrl.trim())}`, spaceId)
+    return normalizeRatesPayload(raw)
   },
-  enabled: Boolean(ratesUrl),
+  enabled: Boolean(ratesUrl?.trim()),
+  refetchInterval: 300_000,
 })
 
 export const projectsKeys = {

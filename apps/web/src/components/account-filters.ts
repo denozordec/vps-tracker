@@ -1,9 +1,6 @@
 import type { ProviderAccount, Provider } from '@/types/entities'
-import {
-  getAccountHealthFlags,
-  isAccountSyncable,
-  type AccountHealthContext,
-} from '@/lib/account-health'
+import { accountSyncUiReady, providerByIdMap } from '@/lib/provider-sync'
+import type { AccountHealthContext } from '@/lib/account-health'
 
 export interface AccountFiltersState {
   search: string
@@ -57,6 +54,7 @@ export function applyAccountFilters(
   providers: Provider[],
   healthCtx: AccountHealthContext,
 ): ProviderAccount[] {
+  const providerById = providerByIdMap(providers)
   const q = filters.search.trim().toLowerCase()
   return accounts.filter((account) => {
     if (q) {
@@ -65,8 +63,8 @@ export function applyAccountFilters(
     }
     if (filters.providerIds.length && !filters.providerIds.includes(account.providerId)) return false
     if (filters.billingMode && (account.billingMode ?? 'monthly') !== filters.billingMode) return false
-    if (filters.syncableOnly && !isAccountSyncable(account, providers)) return false
-    const flags = getAccountHealthFlags(account, healthCtx)
+    if (filters.syncableOnly && !accountSyncUiReady(account, providerById.get(account.providerId))) return false
+    const flags = healthCtx.get(account.id) ?? []
     if (filters.issuesOnly && flags.length === 0) return false
     if (filters.lowBalanceOnly && !flags.includes('low-balance')) return false
     return true

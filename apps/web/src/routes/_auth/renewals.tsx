@@ -19,9 +19,9 @@ import {
 import { Badge } from '@/components/reui/badge'
 import { Button } from '@cfdm/ui/components/button'
 import { SelectField } from '@/components/select-field'
-import { getPaidUntilDate } from '@/lib/paid-until'
+import { paidUntilDates } from '@/lib/paid-until'
 import { providerByIdMap } from '@/lib/billmanager'
-import { convertCurrency, formatCurrency, normalizeRatesPayload, toIsoCurrency } from '@/lib/format'
+import { convertVpsMonthlyBurnToBase, formatCurrency } from '@/lib/format'
 
 export const Route = createFileRoute('/_auth/renewals')({
   loader: ({ context: { queryClient } }) =>
@@ -44,8 +44,7 @@ function RenewalsPage() {
   const [horizon, setHorizon] = useState<Horizon>('30')
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
   const baseCurrency = (settings?.baseCurrency ?? 'RUB').toUpperCase()
 
   const items = useMemo(() => {
@@ -55,21 +54,16 @@ function RenewalsPage() {
     const maxDays = Number(horizon)
     const maxDate = new Date(todayStart)
     maxDate.setDate(maxDate.getDate() + maxDays)
-    const ctx = {
-      vps: snapshot.vps,
-      providerAccounts: snapshot.providerAccounts,
-      payments: snapshot.payments,
-      balanceLedger: snapshot.balanceLedger,
-      now,
-    }
+    const dates = paidUntilDates({ ...snapshot, now })
+    const accounts = new Map(snapshot.providerAccounts.map((a) => [a.id, a]))
     const providerById = providerByIdMap(snapshot.providers)
     const list: RenewalItem[] = []
     for (const v of snapshot.vps) {
       if (v.status !== 'active') continue
-      const d = getPaidUntilDate(v, ctx)
+      const d = dates.get(v.id)
       if (!d) continue
       if (d > maxDate) continue
-      const acc = snapshot.providerAccounts.find((a) => a.id === v.providerAccountId)
+      const acc = accounts.get(v.providerAccountId)
       const providerName = acc ? providerById.get(acc.providerId)?.name ?? '' : ''
       list.push({
         id: v.id,
@@ -87,15 +81,14 @@ function RenewalsPage() {
 
   const renewalCost = useMemo(() => {
     if (!snapshot) return 0
+    const providers = providerByIdMap(snapshot.providers)
     const vpsById = new Map(snapshot.vps.map((v) => [v.id, v]))
     return items.reduce((acc, item) => {
       const v = vpsById.get(item.id)
       if (!v) return acc
-      const burn =
-        v.tariffType === 'daily' ? Number(v.dailyRate || 0) * 30 : Number(v.monthlyRate || 0)
-      return acc + convertCurrency(burn, toIsoCurrency(v.currency), baseCurrency, ratesData)
+      return acc + convertVpsMonthlyBurnToBase(v, providers.get(v.providerId), snapshot.settings, ratesData)
     }, 0)
-  }, [snapshot, items, baseCurrency, ratesData])
+  }, [snapshot, items, ratesData])
 
   const grouped = useMemo(() => {
     const map = new Map<string, RenewalItem[]>()
@@ -160,15 +153,15 @@ function RenewalsPage() {
                 },
                 {
                   label: 'В периоде',
-                  value: items.length,
+                  value: items.length - overdueCount,
                   icon: <ServerIcon className="size-4" />,
                   hint: `за ${horizon} дн`,
                 },
                 {
-                  label: 'Стоимость продлений',
+                  label: 'Продление на месяц',
                   value: formatCurrency(renewalCost, baseCurrency),
                   icon: <CoinsIcon className="size-4" />,
-                  hint: baseCurrency,
+                  hint: 'Оценка с учётом просроченных',
                 },
               ]}
             />

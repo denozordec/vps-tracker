@@ -1,5 +1,8 @@
 export {
   getPaidUntilDate,
+  paidUntilDates,
+  calendarDate,
+  calendarDaysBetween,
   type PaidUntilContext,
   type PaidUntilVps,
   type PaidUntilAccount,

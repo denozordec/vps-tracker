@@ -1,3 +1,4 @@
+import { accountBalanceApi } from './account.js'
 import { isSyncApiType, isTokenApiType, isUserApiType } from '@cfdm/shared/contracts/provider'
 
 import type { ProviderAccount, Provider } from '@/types/entities'
@@ -40,7 +41,7 @@ export function accountUsesApiBalance(
   account: ProviderAccount,
   provider?: Provider | null,
 ): boolean {
-  return isSyncApiType(provider?.apiType) && account.balance_api != null
+  return isSyncApiType(provider?.apiType) && accountBalanceApi(account) != null
 }
 
 /** @deprecated Используйте accountUsesApiBalance */

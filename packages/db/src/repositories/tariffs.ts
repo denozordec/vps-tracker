@@ -1,3 +1,5 @@
+import { parseMoneyCurrency, parseProviderNumber } from '@cfdm/shared/utils/currency'
+import { roundMoney } from '@cfdm/shared/utils/billing'
 import { asc, eq } from 'drizzle-orm'
 import { getDb, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
@@ -20,64 +22,19 @@ export interface ParsedTariffPrice {
   period: 'day' | 'month' | null
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  '₽': 'RUB',
-  '€': 'EUR',
-  '$': 'USD',
-  '£': 'GBP',
-}
-
-function isDailyTariffPrice(raw: string): boolean {
-  return /\/\s*(?:day|день)/i.test(raw) || /\b(?:day|день)\b/i.test(raw)
-}
-
-/** Парсит строку цены: BILLmanager «100.50 RUB», UserAPI «1.55 USD/day», «1.55 ₽/день». */
+/** BILLmanager «100.50 RUB», UserAPI «1.55 USD/day», «1.55 ₽/день». */
 export function parseTariffPrice(price: string | null | undefined): ParsedTariffPrice {
-  const raw = String(price ?? '').trim()
-  if (!raw) return { amount: null, monthlyRate: null, currency: null, period: null }
-
-  const isDaily = isDailyTariffPrice(raw)
-
-  const isoMatch = raw.match(/([\d.,]+)\s*([A-Za-z]{3})(?:\s*\/\s*(?:day|день))?/i)
-  if (isoMatch) {
-    const amount = Number.parseFloat(isoMatch[1].replace(',', '.'))
-    const currency = isoMatch[2].toUpperCase()
-    const period: 'day' | 'month' = isDaily ? 'day' : 'month'
-    if (!Number.isFinite(amount)) {
-      return { amount: null, monthlyRate: null, currency: null, period: null }
-    }
-    const monthlyRate = period === 'day' ? roundTariffRate(amount * 30) : roundTariffRate(amount)
-    return { amount: roundTariffRate(amount), monthlyRate, currency, period }
+  const raw = price?.trim() ?? ''
+  const amount = parseProviderNumber(raw)
+  if (amount == null) return { amount: null, monthlyRate: null, currency: null, period: null }
+  const currency = parseMoneyCurrency(raw)
+  const daily = /(?:^|[\s/])(?:day\b|день|сутки)/i.test(raw)
+  return {
+    amount,
+    monthlyRate: roundMoney(daily ? amount * 30 : amount),
+    currency,
+    period: daily ? 'day' : 'month',
   }
-
-  const symbolMatch = raw.match(/([\d.,]+)\s*([₽€$£])/)
-  if (symbolMatch) {
-    const amount = Number.parseFloat(symbolMatch[1].replace(',', '.'))
-    const currency = CURRENCY_SYMBOLS[symbolMatch[2]] ?? null
-    const period: 'day' | 'month' = isDaily ? 'day' : 'month'
-    if (!Number.isFinite(amount)) {
-      return { amount: null, monthlyRate: null, currency: null, period: null }
-    }
-    const monthlyRate = period === 'day' ? roundTariffRate(amount * 30) : roundTariffRate(amount)
-    return { amount: roundTariffRate(amount), monthlyRate, currency, period }
-  }
-
-  const legacyMatch = raw.match(/([\d.,]+)\s*([A-Za-z]{3})?/)
-  if (legacyMatch) {
-    const amount = Number.parseFloat(legacyMatch[1].replace(',', '.'))
-    const currency = legacyMatch[2]?.toUpperCase() ?? null
-    if (!Number.isFinite(amount)) {
-      return { amount: null, monthlyRate: null, currency: null, period: null }
-    }
-    const monthlyRate = roundTariffRate(amount)
-    return { amount: monthlyRate, monthlyRate, currency, period: 'month' }
-  }
-
-  return { amount: null, monthlyRate: null, currency: null, period: null }
-}
-
-function roundTariffRate(n: number): number {
-  return Math.round(n * 100) / 100
 }
 
 function toDto(row: Row | undefined): ActiveTariffDto | undefined {

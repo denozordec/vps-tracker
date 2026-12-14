@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql } from 'drizzle-orm'
 import type {
   IpregionGroup,
   IpregionRunStatus,
@@ -8,7 +8,7 @@ import type {
 import { getDb, getSqlite, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
 import { generateId } from './utils.js'
-import { vpsRepository } from './vps.js'
+import { probeVpsById, type ProbeVpsInfo } from './probe-vps.js'
 
 type RunRow = typeof schema.ipregionRuns.$inferSelect
 type ResultRow = typeof schema.ipregionResults.$inferSelect
@@ -24,19 +24,7 @@ export type IpregionResultDto = {
   status: IpregionStatus
 }
 
-export type IpregionVpsInfo = {
-  id: string
-  ip: string
-  dns: string
-  providerId: string
-  providerName: string
-  country: string
-  city: string
-  datacenter: string
-  vcpu: number
-  ramGb: number
-  diskGb: number
-}
+export type IpregionVpsInfo = ProbeVpsInfo
 
 export type IpregionRunDto = {
   id: string
@@ -127,37 +115,21 @@ function toResultDto(row: ResultRow): IpregionResultDto {
   }
 }
 
-function providerNameById(providerId: string): string {
-  if (!providerId) return ''
-  const row = getDb()
-    .select({ name: schema.providers.name })
-    .from(schema.providers)
-    .where(eq(schema.providers.id, providerId))
-    .get()
-  return row?.name ?? ''
-}
-
-function hydrateVps(matchedVpsId: string | null): IpregionVpsInfo | null {
-  if (!matchedVpsId) return null
-  const vps = vpsRepository.getAnySpace(matchedVpsId)
-  if (!vps) return null
-  return {
-    id: vps.id,
-    ip: vps.ip ?? '',
-    dns: vps.dns ?? '',
-    providerId: vps.providerId ?? '',
-    providerName: providerNameById(vps.providerId ?? ''),
-    country: vps.country ?? '',
-    city: vps.city ?? '',
-    datacenter: vps.datacenter ?? '',
-    vcpu: Number(vps.vcpu) || 0,
-    ramGb: Number(vps.ramGb) || 0,
-    diskGb: Number(vps.diskGb) || 0,
+function toRuns(rows: RunRow[]): IpregionRunDto[] {
+  if (!rows.length) return []
+  const vps = probeVpsById(rows)
+  const results = getDb()
+    .select()
+    .from(schema.ipregionResults)
+    .where(inArray(schema.ipregionResults.runId, rows.map((r) => r.id)))
+    .all()
+  const byRun = new Map<string, IpregionResultDto[]>()
+  for (const result of results) {
+    const group = byRun.get(result.runId) ?? []
+    group.push(toResultDto(result))
+    byRun.set(result.runId, group)
   }
-}
-
-function toRunDto(row: RunRow, includeResults = false): IpregionRunDto {
-  const dto: IpregionRunDto = {
+  return rows.map((row) => ({
     id: row.id,
     spaceId: row.spaceId,
     runId: row.runId,
@@ -173,21 +145,9 @@ function toRunDto(row: RunRow, includeResults = false): IpregionRunDto {
     completedAt: row.completedAt,
     observedSourceIp: row.observedSourceIp ?? null,
     detectedHoster: row.detectedHoster ?? null,
-    vps: hydrateVps(row.matchedVpsId ?? null),
-  }
-  if (includeResults) {
-    dto.results = listResults(row.id)
-  }
-  return dto
-}
-
-function listResults(internalRunId: string): IpregionResultDto[] {
-  return getDb()
-    .select()
-    .from(schema.ipregionResults)
-    .where(eq(schema.ipregionResults.runId, internalRunId))
-    .all()
-    .map(toResultDto)
+    vps: vps.get(row.matchedVpsId ?? '') ?? null,
+    results: byRun.get(row.id) ?? [],
+  }))
 }
 
 function encodeCursor(createdAt: string, id: string): string {
@@ -212,7 +172,7 @@ export const ipregionRepository = {
       .from(schema.ipregionRuns)
       .where(eq(schema.ipregionRuns.runId, runId))
       .get()
-    return row ? toRunDto(row, true) : undefined
+    return row ? toRuns([row])[0] : undefined
   },
 
   getById(id: string): IpregionRunDto | undefined {
@@ -222,7 +182,7 @@ export const ipregionRepository = {
       .from(schema.ipregionRuns)
       .where(and(eq(schema.ipregionRuns.id, id), eq(schema.ipregionRuns.spaceId, spaceId)))
       .get()
-    return row ? toRunDto(row, true) : undefined
+    return row ? toRuns([row])[0] : undefined
   },
 
   create(input: IpregionInsertRun): IpregionRunDto {
@@ -272,18 +232,16 @@ export const ipregionRepository = {
     const sqlite = getSqlite()
     const rows = sqlite
       .prepare(
-        `SELECT * FROM ipregion_runs r
-         WHERE r.spaceId = ?
-           AND r.id = (
-             SELECT r2.id FROM ipregion_runs r2
-             WHERE r2.spaceId = r.spaceId AND r2.probePublicIp = r.probePublicIp
-             ORDER BY r2.createdAt DESC, r2.id DESC
-             LIMIT 1
-           )
-         ORDER BY r.createdAt DESC`,
+        `SELECT r.* FROM (SELECT DISTINCT probePublicIp FROM ipregion_runs WHERE spaceId = @spaceId) probes
+         JOIN ipregion_runs r ON r.id = (
+           SELECT id FROM ipregion_runs
+           WHERE spaceId = @spaceId AND probePublicIp = probes.probePublicIp
+           ORDER BY createdAt DESC, id DESC LIMIT 1
+         )
+         ORDER BY r.createdAt DESC, r.id DESC`,
       )
-      .all(spaceId) as RunRow[]
-    return rows.map((row) => toRunDto(row, true))
+      .all({ spaceId }) as RunRow[]
+    return toRuns(rows)
   },
 
   listHistory(query: IpregionHistoryQuery = {}): {
@@ -333,7 +291,7 @@ export const ipregionRepository = {
     const page = rows.slice(0, limit)
     const last = page[page.length - 1]
     return {
-      items: page.map((row) => toRunDto(row, true)),
+      items: toRuns(page),
       nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
     }
   },

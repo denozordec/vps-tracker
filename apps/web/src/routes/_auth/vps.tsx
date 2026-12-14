@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import type { VpsFormValues } from '@/lib/schemas'
-import { normalizeRatesPayload, effectiveVpsTariffCurrency, formatInProviderCurrency, vpsStatusLabel, tariffTypeLabel, vpsTariffRateAmount, vpsTariffComparableDailyRate, convertWithProviderRate } from '@/lib/format'
+import { effectiveVpsTariffCurrency, formatInProviderCurrency, vpsStatusLabel, tariffTypeLabel, vpsTariffRateAmount, vpsTariffComparableDailyRate, convertWithProviderRate } from '@/lib/format'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@cfdm/ui/components/button'
@@ -39,7 +39,7 @@ import { copyText } from '@/lib/clipboard'
 import type { Vps } from '@/types/entities'
 import { providerByIdMap, accountSelectLabel } from '@/lib/billmanager'
 import { COUNTRIES, COUNTRY_BY_NAME_RU, buildCityOptions } from '@cfdm/shared/geo'
-import { getPaidUntilDate } from '@/lib/paid-until'
+import { paidUntilDates } from '@/lib/paid-until'
 import { parseCustomFieldDefs, buildCustomFieldColumns, buildCustomFieldColumnVisibility } from '@/lib/custom-fields'
 
 import { z } from 'zod'
@@ -97,8 +97,7 @@ function VpsPage() {
   }, [edit, snapshot, navigate])
 
   const settings = snapshot?.settings[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
 
   const createMutation = useMutation({
     mutationFn: (record: VpsFormValues) => api.create('vps', record as unknown as Vps),
@@ -202,21 +201,12 @@ function VpsPage() {
     })
   }, [snapshot?.serverProjects, projectNameOptions])
 
+  const dates = useMemo(() => snapshot && paidUntilDates(snapshot), [snapshot])
   const filteredVps = useMemo(() => {
     const now = new Date()
-    const paidUntilCtx = snapshot
-      ? {
-          vps: snapshot.vps,
-          providerAccounts: snapshot.providerAccounts,
-          payments: snapshot.payments,
-          balanceLedger: snapshot.balanceLedger,
-          now,
-        }
-      : undefined
-    let rows = applyVpsFilters(snapshot?.vps ?? [], filters, paidUntilCtx)
+    let rows = applyVpsFilters(snapshot?.vps ?? [], filters, dates)
     if (!health || !snapshot) return rows
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const ctx = paidUntilCtx!
     if (health === 'no-rate') {
       rows = rows.filter((v) => {
         if (v.status !== 'active') return false
@@ -229,7 +219,7 @@ function VpsPage() {
     } else if (health === 'paid-overdue') {
       rows = rows.filter((v) => {
         if (v.status !== 'active') return false
-        const d = getPaidUntilDate(v, ctx)
+        const d = dates?.get(v.id)
         return d != null && d < todayStart
       })
     } else if (health === 'expiring-soon') {
@@ -237,13 +227,13 @@ function VpsPage() {
       in7Days.setDate(in7Days.getDate() + 7)
       rows = rows.filter((v) => {
         if (v.status !== 'active') return false
-        const d = getPaidUntilDate(v, ctx)
+        const d = dates?.get(v.id)
         if (d == null) return false
         return d >= todayStart && d <= in7Days
       })
     }
     return rows
-  }, [snapshot, filters, health])
+  }, [snapshot, filters, health, dates])
 
   const dbCountryNames = useMemo(() => {
     const names = new Set<string>()
@@ -502,26 +492,9 @@ function VpsPage() {
       key: 'paidUntil',
       header: 'Оплачено до',
       icon: CalendarIcon,
-      sortValue: (v) => {
-        if (!snapshot) return ''
-        const d = getPaidUntilDate(v, {
-          vps: snapshot.vps,
-          providerAccounts: snapshot.providerAccounts,
-          payments: snapshot.payments,
-          balanceLedger: snapshot.balanceLedger,
-          now: new Date(),
-        })
-        return d?.getTime() ?? 0
-      },
+      sortValue: (v) => dates?.get(v.id)?.getTime() ?? 0,
       cell: (v) => {
-        if (!snapshot) return '—'
-        const d = getPaidUntilDate(v, {
-          vps: snapshot.vps,
-          providerAccounts: snapshot.providerAccounts,
-          payments: snapshot.payments,
-          balanceLedger: snapshot.balanceLedger,
-          now: new Date(),
-        })
+        const d = dates?.get(v.id)
         if (!d) return <span className="text-muted-foreground">—</span>
         const todayStart = new Date()
         todayStart.setHours(0, 0, 0, 0)

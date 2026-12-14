@@ -2,6 +2,12 @@
  * BILLmanager API response parsers
  */
 
+import { parseMoneyCurrency } from '@cfdm/shared/utils/currency'
+
+export function moneyCurrency(value: string, fallback: string): string {
+  return parseMoneyCurrency(value) ?? fallback
+}
+
 type BillmanagerElem = Record<string, unknown> | Array<Record<string, unknown>>
 
 export function extractList(data: Record<string, unknown>, key: string): BillmanagerElem[] {
@@ -59,10 +65,10 @@ export function parsePricelist(pricelist: unknown): {
   if (cpuMatch) vcpu = parseInt(cpuMatch[1], 10) || 0
 
   const ramMbMatch = s.match(/(\d+)\s*MB\s*RAM/i)
-  if (ramMbMatch) ramGb = Math.max(1, Math.round((parseInt(ramMbMatch[1], 10) || 0) / 1024))
+  if (ramMbMatch) ramGb = Number(ramMbMatch[1]) / 1024
   else {
-    const ramGbMatch = s.match(/(\d+)\s*GB\s*RAM/i)
-    if (ramGbMatch) ramGb = parseInt(ramGbMatch[1], 10) || 0
+    const ramGbMatch = s.match(/(\d+(?:[.,]\d+)?)\s*GB\s*RAM/i)
+    if (ramGbMatch) ramGb = Number(ramGbMatch[1].replace(',', '.'))
   }
 
   const diskMatch = s.match(/(\d+)\s*GB\s*(SSD|NVMe|HDD)/i)
@@ -107,10 +113,10 @@ export function parseTariffDesc(desc: unknown): {
   if (cpuMatch) vcpu = parseInt(cpuMatch[1], 10) || 0
 
   const ramMbMatch = s.match(/Память:\s*(\d+)\s*MB/i)
-  if (ramMbMatch) ramGb = Math.max(0.5, Math.round(((parseInt(ramMbMatch[1], 10) || 0) / 1024) * 10) / 10)
+  if (ramMbMatch) ramGb = Number(ramMbMatch[1]) / 1024
   else {
-    const ramGbMatch = s.match(/Память:\s*(\d+)\s*GB/i)
-    if (ramGbMatch) ramGb = parseInt(ramGbMatch[1], 10) || 0
+    const ramGbMatch = s.match(/Память:\s*(\d+(?:[.,]\d+)?)\s*GB/i)
+    if (ramGbMatch) ramGb = Number(ramGbMatch[1].replace(',', '.'))
   }
 
   const diskMatch = s.match(/Диск:\s*(\d+)\s*GB\s*(SSD|SAS|HDD|NVMe)/i)

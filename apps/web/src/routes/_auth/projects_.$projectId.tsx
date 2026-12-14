@@ -38,10 +38,9 @@ import { copyText } from '@/lib/clipboard'
 import { KpiStatGridSkeleton, TableSkeleton } from '@/components/skeletons'
 import {
   formatCurrency,
-  normalizeRatesPayload,
   vpsTariffRateAmount,
 } from '@/lib/format'
-import { getPaidUntilDate } from '@/lib/paid-until'
+import { paidUntilDates } from '@/lib/paid-until'
 import {
   findProject,
   latestPaymentDate,
@@ -69,8 +68,8 @@ function ProjectDetailPage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const dates = useMemo(() => snapshot && paidUntilDates(snapshot), [snapshot])
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
   const [editOpen, setEditOpen] = useState(false)
 
   const project = snapshot ? findProject(snapshot, projectId) : undefined
@@ -182,13 +181,7 @@ function ProjectDetailPage() {
       key: 'paidUntil',
       header: 'Оплачено до',
       cell: (v) => {
-        if (!snapshot) return '—'
-        const paid = getPaidUntilDate(v, {
-          vps: snapshot.vps,
-          providerAccounts: snapshot.providerAccounts,
-          payments: snapshot.payments,
-          balanceLedger: snapshot.balanceLedger,
-        })
+        const paid = dates?.get(v.id)
         return paid ? formatDisplayDate(paid) : '—'
       },
     },

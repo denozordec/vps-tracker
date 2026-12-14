@@ -1,6 +1,5 @@
 import type { Vps } from '@/types/entities'
-import type { PaidUntilContext } from '@/lib/paid-until'
-import { getPaidUntilDate } from '@/lib/paid-until'
+import { calendarDate } from '@/lib/paid-until'
 
 export type PaidUntilFilterOperator = 'is' | 'before' | 'after' | 'between'
 
@@ -115,8 +114,8 @@ function matchesPaidUntil(
   if (values.length === 0) return true
   if (!itemDate) return false
   const itemDay = startOfDay(itemDate)
-  const start = values[0] ? startOfDay(new Date(values[0])) : null
-  const end = values[1] ? startOfDay(new Date(values[1])) : null
+  const start = values[0] ? calendarDate(values[0]) : null
+  const end = values[1] ? calendarDate(values[1]) : null
 
   switch (operator) {
     case 'is':
@@ -150,7 +149,7 @@ interface ActiveFilter {
 export function applyVpsFilters(
   items: Vps[],
   filters: VpsFiltersState | ActiveFilter[],
-  paidUntilCtx?: PaidUntilContext,
+  dates?: Map<string, Date>,
 ): Vps[] {
   // Если передан state — конвертируем в active filters
   const activeFilters: ActiveFilter[] = Array.isArray(filters)
@@ -236,11 +235,7 @@ export function applyVpsFilters(
           if (!matchesNumberGte(item.diskGb, f.values as number[])) return false
           break
         case 'paidUntil': {
-          const itemDate = paidUntilCtx
-            ? getPaidUntilDate(item, paidUntilCtx)
-            : item.paidUntil
-              ? new Date(item.paidUntil)
-              : null
+          const itemDate = dates ? dates.get(item.id) ?? null : calendarDate(item.paidUntil)
           if (!matchesPaidUntil(itemDate, f.operator, f.values as string[])) return false
           break
         }

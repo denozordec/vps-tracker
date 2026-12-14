@@ -1,4 +1,4 @@
-import { and, asc, count, eq } from 'drizzle-orm'
+import { and, asc, count, eq, getTableColumns, sql } from 'drizzle-orm'
 import { parseApiLogin } from '@cfdm/shared'
 import { getDb, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
@@ -11,6 +11,8 @@ type AccountInsert = Partial<typeof schema.providerAccounts.$inferInsert> & {
 }
 
 export interface PublicAccountRow extends Omit<AccountRow, 'apiCredentials'> {
+  lastOkSyncAt?: string | null
+  lastSyncStatus?: string | null
   apiCredentialsSet: boolean
   apiLogin: string
 }
@@ -84,7 +86,21 @@ export const providerAccountsRepository = {
   list(): PublicAccountRow[] {
     const spaceId = getCurrentSpaceId()
     const rows = getDb()
-      .select()
+      .select({
+        ...getTableColumns(schema.providerAccounts),
+        lastOkSyncAt: sql<string | null>`(
+          SELECT s.finishedAt FROM sync_log s
+          WHERE s.spaceId = provider_accounts.spaceId AND s.accountId = provider_accounts.id
+            AND s.status = 'ok' AND julianday(s.finishedAt) IS NOT NULL
+            AND CASE WHEN json_valid(s.summary) THEN COALESCE(json_extract(s.summary, '$.tariffsOnly'), 0) ELSE 0 END = 0
+          ORDER BY s.finishedAt DESC LIMIT 1
+        )`,
+        lastSyncStatus: sql<string | null>`(
+          SELECT s.status FROM sync_log s
+          WHERE s.spaceId = provider_accounts.spaceId AND s.accountId = provider_accounts.id
+          ORDER BY s.startedAt DESC, s.rowid DESC LIMIT 1
+        )`,
+      })
       .from(schema.providerAccounts)
       .where(eq(schema.providerAccounts.spaceId, spaceId))
       .orderBy(asc(schema.providerAccounts.name))

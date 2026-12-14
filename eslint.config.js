@@ -5,9 +5,9 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['**/dist/**', '**/coverage/**', '.claude/worktrees/**', '.understand-anything/**']),
   {
-    files: ['server/**/*.js'],
+    files: ['server/**/*.js', 'apps/api/**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 2020,
@@ -20,7 +20,7 @@ export default defineConfig([
   },
   {
     files: ['**/*.{js,jsx}'],
-    ignores: ['server/**/*.js'],
+    ignores: ['server/**/*.js', 'apps/api/**/*.js'],
     extends: [
       js.configs.recommended,
       reactHooks.configs.flat.recommended,

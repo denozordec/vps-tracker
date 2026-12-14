@@ -1,18 +1,31 @@
 import { describe, expect, it } from 'vitest'
 
-import { mapVdsToVps } from './mappers.js'
+import { mapPaymentToPayment, mapVdsToVps } from './mappers.js'
 import { parsePricelist, parseTariffDesc } from './parsers.js'
 
 describe('parsePricelist', () => {
   it('parses CPU/RAM/disk from pricelist string', () => {
     expect(parsePricelist('KVM SSD Start (1 CPU/768 MB RAM/7 GB SSD)')).toEqual({
       vcpu: 1,
-      ramGb: 1,
+      ramGb: 0.75,
       diskGb: 7,
       diskType: 'SSD',
       virtualization: 'KVM',
     })
   })
+})
+
+it('сохраняет дробные ресурсы и стоимость без цифр из периода', () => {
+  expect(parseTariffDesc('Память: 256 MB').ramGb).toBe(0.25)
+  expect(parsePricelist('1,5 GB RAM').ramGb).toBe(1.5)
+  expect(mapVdsToVps({ cost: '1 234,56 ₽ / 1 месяц' }, 'p', 'a')).toMatchObject({
+    monthlyRate: 1234.56, currency: 'RUB',
+  })
+  expect(mapVdsToVps({ cost: '0,75 € / сутки' }, 'p', 'a')).toMatchObject({
+    dailyRate: 0.75, currency: 'EUR', tariffType: 'daily', monthlyRate: null,
+  })
+  expect(mapPaymentToPayment({ id: '1', status: '4', subaccountamount_iso: '1,234.50 €' }, 'a'))
+    .toMatchObject({ amount: 1234.50, currency: 'EUR' })
 })
 
 describe('parseTariffDesc', () => {

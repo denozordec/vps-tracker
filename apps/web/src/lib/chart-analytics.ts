@@ -1,5 +1,10 @@
+import { effectiveAccountBalanceCurrency } from '@cfdm/shared/utils/account-balance'
+import { toIsoCurrency } from '@cfdm/shared/utils/currency'
+import { roundMoney } from '@cfdm/shared/utils/billing'
+import { calendarDate } from '@/lib/paid-until'
 import type {
   Payment,
+  DataSnapshot,
   Settings,
   RatesData,
   Vps,
@@ -8,10 +13,9 @@ import type {
 } from '@/types/entities'
 import {
   canonicalPaymentType,
-  convertCurrency,
+  convertWithProviderRate,
   convertVpsMonthlyBurnToBase,
   monthKey,
-  toIsoCurrency,
 } from '@/lib/format'
 import { providerByIdMap } from '@/lib/billmanager'
 
@@ -51,67 +55,49 @@ function yearFromDateString(dateString: string): number | null {
   return Number.isFinite(year) ? year : null
 }
 
-function monthBucketsFromPayments(
-  payments: Payment[],
-  year: number,
-  settings: Settings[],
-  ratesData: RatesData | null,
-  includePayment: (type: string) => boolean,
-): number[] {
-  const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-  const byMonth = Array.from({ length: 12 }, () => 0)
+export type TransactionValue = (row: Payment | BalanceLedgerRow) => number
 
-  for (const p of payments) {
-    if (!includePayment(p.type)) continue
-    const date = new Date(p.date)
-    if (Number.isNaN(date.getTime()) || date.getFullYear() !== year) continue
-    const converted = convertCurrency(
-      Number(p.amount),
-      toIsoCurrency(p.currency),
-      baseCurrency,
-      ratesData,
-    )
-    byMonth[date.getMonth()]! += converted
+export function transactionAmounts(
+  snapshot: Pick<DataSnapshot, 'settings' | 'providerAccounts' | 'providers'> | undefined,
+  rates: RatesData | null,
+) {
+  const providerById = providerByIdMap(snapshot?.providers ?? [])
+  const accounts = new Map(snapshot?.providerAccounts.map((a) => [a.id, a]))
+  const base = snapshot?.settings[0]?.baseCurrency || 'RUB'
+  function transactionCurrency(row: Payment | BalanceLedgerRow) {
+    if (row.currency?.trim()) return toIsoCurrency(row.currency)
+    const account = accounts.get(row.providerAccountId)
+    return toIsoCurrency(account ? effectiveAccountBalanceCurrency(account, providerById.get(account.providerId), base) : base)
   }
-
-  return byMonth
+  const transactionValue: TransactionValue = (row) => {
+    const account = accounts.get(row.providerAccountId)
+    const provider = account && providerById.get(account.providerId)
+    const converted = convertWithProviderRate(row.amount, transactionCurrency(row), provider, snapshot?.settings ?? null, rates)
+    return converted.source === 'no-rates' ? NaN : converted.value
+  }
+  return { accounts, providerById, transactionCurrency, transactionValue }
 }
 
-function monthBucketsFromLedgerDebits(
-  balanceLedger: BalanceLedgerRow[],
+function monthBuckets<T extends Payment | BalanceLedgerRow>(
+  rows: T[],
   year: number,
-  settings: Settings[],
-  ratesData: RatesData | null,
+  transactionValue: TransactionValue,
+  include: (row: T) => boolean,
+  byMonth = Array.from({ length: 12 }, () => 0),
 ): number[] {
-  const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-  const byMonth = Array.from({ length: 12 }, () => 0)
-
-  for (const row of balanceLedger) {
-    if (row.direction !== 'debit') continue
-    const date = new Date(row.date)
-    if (Number.isNaN(date.getTime()) || date.getFullYear() !== year) continue
-    const converted = convertCurrency(
-      Number(row.amount),
-      toIsoCurrency(row.currency ?? baseCurrency),
-      baseCurrency,
-      ratesData,
-    )
-    byMonth[date.getMonth()]! += converted
+  for (const row of rows) {
+    if (!include(row)) continue
+    const date = calendarDate(row.date)
+    if (!date || date.getFullYear() !== year) continue
+    byMonth[date.getMonth()]! += transactionValue(row)
   }
-
   return byMonth
-}
-
-function mergeMonthBuckets(...sources: number[][]): number[] {
-  return Array.from({ length: 12 }, (_, index) =>
-    sources.reduce((sum, buckets) => sum + (buckets[index] ?? 0), 0),
-  )
 }
 
 function bucketsToRows(buckets: number[]): { month: string; amount: number }[] {
   return buckets.map((amount, index) => ({
     month: formatMonthShortRu(index),
-    amount: Math.round(amount),
+    amount: roundMoney(amount),
   }))
 }
 
@@ -150,14 +136,10 @@ export function availableExpenseYears(
 export function aggregatePaymentsByMonthYear(
   payments: Payment[],
   year: number,
-  settings: Settings[],
-  ratesData: RatesData | null,
+  transactionValue: TransactionValue,
   filter: PaymentChartFilter = 'all',
 ): { month: string; amount: number }[] {
-  const includePayment = filter === 'expense' ? isExpensePayment : () => true
-  return bucketsToRows(
-    monthBucketsFromPayments(payments, year, settings, ratesData, includePayment),
-  )
+  return bucketsToRows(monthBuckets(payments, year, transactionValue, (p) => filter === 'all' || isExpensePayment(p.type)))
 }
 
 export function aggregateEstimatedVpsBurnByMonthYear(
@@ -197,14 +179,13 @@ export function aggregateDashboardExpensesByMonthYear(
   year: number,
   settings: Settings[],
   ratesData: RatesData | null,
+  transactionValue = transactionAmounts({ settings, providers, providerAccounts: [] }, ratesData).transactionValue,
 ): { rows: { month: string; amount: number }[]; mode: DashboardExpenseChartMode } {
-  const combined = mergeMonthBuckets(
-    monthBucketsFromPayments(payments, year, settings, ratesData, isExpensePayment),
-    monthBucketsFromLedgerDebits(balanceLedger, year, settings, ratesData),
-  )
+  const combined = monthBuckets(payments, year, transactionValue, (p) => isExpensePayment(p.type))
+  monthBuckets(balanceLedger, year, transactionValue, (row) => row.direction === 'debit', combined)
   const rows = bucketsToRows(combined)
 
-  if (rows.some((row) => row.amount > 0)) {
+  if (combined.some((amount) => amount !== 0)) {
     return { rows, mode: 'actual' }
   }
 
@@ -215,7 +196,7 @@ export function aggregateDashboardExpensesByMonthYear(
     settings,
     ratesData,
   )
-  if (estimated.some((row) => row.amount > 0)) {
+  if (estimated.some((row) => row.amount !== 0)) {
     return { rows: estimated, mode: 'estimate' }
   }
 

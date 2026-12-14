@@ -12,8 +12,7 @@ vi.mock('./operations.js', async (importOriginal) => {
     ...actual,
     fetchServersWithDetails: vi.fn(),
     fetchBalance: vi.fn(),
-    fetchTariffList: vi.fn(),
-    fetchPlanCostIndex: vi.fn(),
+    fetchPlanCatalog: vi.fn(),
     fetchOperations: vi.fn(),
   }
 })
@@ -21,9 +20,8 @@ vi.mock('./operations.js', async (importOriginal) => {
 import {
   fetchBalance,
   fetchOperations,
-  fetchPlanCostIndex,
+  fetchPlanCatalog,
   fetchServersWithDetails,
-  fetchTariffList,
 } from './operations.js'
 
 function makeAccount(apiType: 'macloud' | 'vdsina'): UserApiSyncAccount {
@@ -73,28 +71,28 @@ describe('syncFromUserApi', () => {
       currency: 'RUB',
       enoughmoneyto: '2029-12-01',
     })
-    vi.mocked(fetchTariffList).mockResolvedValue([
-      {
-        externalId: '13',
-        datacenterKey: '11',
-        datacenterName: 'Cloud',
-        name: '2 RAM / 1 CPU / 40 NVMe',
-        desc: '',
-        vcpu: 1,
-        ramGb: 2,
-        diskGb: 40,
-        diskType: 'NVMe',
-        virtualization: 'KVM',
-        channel: '',
-        location: 'Cloud',
-        country: '',
-        cpuModel: '',
-        orderAvailable: true,
-        price: '1.55 RUB/day',
-      },
-    ])
-    vi.mocked(fetchPlanCostIndex).mockResolvedValue(
-      new Map([
+    vi.mocked(fetchPlanCatalog).mockResolvedValue({
+      items: [
+        {
+          externalId: '13',
+          datacenterKey: '11',
+          datacenterName: 'Cloud',
+          name: '2 RAM / 1 CPU / 40 NVMe',
+          desc: '',
+          vcpu: 1,
+          ramGb: 2,
+          diskGb: 40,
+          diskType: 'NVMe',
+          virtualization: 'KVM',
+          channel: '',
+          location: 'Cloud',
+          country: '',
+          cpuModel: '',
+          orderAvailable: true,
+          price: '1.55 RUB/day',
+        },
+      ],
+      index: new Map([
         [
           '13',
           {
@@ -105,7 +103,7 @@ describe('syncFromUserApi', () => {
           },
         ],
       ]),
-    )
+    })
     vi.mocked(fetchOperations).mockResolvedValue([
       {
         id: 999,
@@ -154,6 +152,32 @@ describe('syncFromUserApi', () => {
     expect(vps.tariffType).toBe('daily')
   })
 
+  it('различает операции с одинаковым комментарием и не дублирует их при повторном синке', async () => {
+    getSqlite().exec("INSERT INTO providers (id, name, baseCurrency) VALUES ('prov-vdsina', 'VDSina', 'USD')")
+    providerAccountsRepository.create({ id: 'acc-vdsina', providerId: 'prov-vdsina', name: 'Test' })
+    const account = { ...makeAccount('vdsina'), providerBaseCurrency: 'USD' }
+    vi.mocked(fetchOperations).mockResolvedValue(
+      [100, 101, 100].map((id) => ({
+        id, purse: 'real', type: 1, status: 1, summ: '10,55', created: '2026-03-01', comment: 'Top up',
+      })),
+    )
+    expect((await syncFromUserApi(account)).paymentsCount).toBe(2)
+    expect((await syncFromUserApi(account)).paymentsCount).toBe(0)
+    expect(getSqlite().prepare('SELECT sum(amount) AS total, currency FROM payments GROUP BY currency').all())
+      .toEqual([{ total: 21.1, currency: 'RUB' }])
+  })
+
+  it('сохраняет ставку VPS, если каталог временно недоступен', async () => {
+    getSqlite().exec("INSERT INTO providers (id, name) VALUES ('prov-vdsina', 'VDSina')")
+    providerAccountsRepository.create({ id: 'acc-vdsina', providerId: 'prov-vdsina', name: 'Test' })
+    const account = makeAccount('vdsina')
+    await syncFromUserApi(account)
+    vi.mocked(fetchPlanCatalog).mockRejectedValueOnce(new Error('timeout'))
+    await syncFromUserApi(account)
+    expect(getSqlite().prepare('SELECT dailyRate, monthlyRate FROM vps').get())
+      .toEqual({ dailyRate: 1.55, monthlyRate: 46.5 })
+  })
+
   it('syncs vdsina account with vdsina id prefix', async () => {
     getSqlite()
       .prepare(
@@ -169,6 +193,7 @@ describe('syncFromUserApi', () => {
 
     const result = await syncFromUserApi({
       ...makeAccount('vdsina'),
+      currency: '',
       providerBaseCurrency: 'USD',
     })
 

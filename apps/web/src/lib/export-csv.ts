@@ -1,4 +1,4 @@
-import { toCsv, downloadTextFile } from '@/lib/format'
+import { toCsv, downloadTextFile, vpsTariffMonthlyBurn } from '@/lib/format'
 
 export function exportVpsCsv(
   rows: Record<string, unknown>[],
@@ -14,6 +14,8 @@ export function exportActiveVpsCsv(
     project?: string
     currency: string
     monthlyRate?: number | null
+    dailyRate?: number | null
+    tariffType?: string
   }>,
   fileName = 'vps-export.csv',
 ): void {
@@ -23,7 +25,7 @@ export function exportActiveVpsCsv(
       status: v.status,
       project: v.project ?? '',
       currency: v.currency,
-      monthlyRate: v.monthlyRate ?? 0,
+      monthlyRate: vpsTariffMonthlyBurn(v),
     })),
     fileName,
   )

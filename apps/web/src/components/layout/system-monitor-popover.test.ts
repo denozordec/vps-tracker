@@ -1,27 +1,32 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { dashboardStatsQueryOptions } from '@/queries/dashboard'
+import { snapshotKeys, snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 
-import { countRecentFailedNotifications } from './system-monitor-popover'
-
-const HOUR = 60 * 60 * 1000
-const now = Date.parse('2026-08-22T00:00:00.000Z')
-
-describe('countRecentFailedNotifications', () => {
-  it('counts only failed rows within the window', () => {
-    const rows = [
-      { status: 'failed', createdAt: new Date(now - 2 * HOUR).toISOString() },
-      { status: 'sent', createdAt: new Date(now - 1 * HOUR).toISOString() },
-      { status: 'failed', createdAt: new Date(now - 30 * HOUR).toISOString() },
-    ]
-    expect(countRecentFailedNotifications(rows, 24 * HOUR, now)).toBe(1)
+describe('monitor cache', () => {
+  it('разделяет пространства и обновляется при инвалидации снимка', () => {
+    const stats = dashboardStatsQueryOptions('space-a')
+    expect(stats.queryKey).not.toEqual(dashboardStatsQueryOptions('space-b').queryKey)
+    expect(stats.queryKey.slice(0, 2)).toEqual(snapshotKeys.space('space-a'))
   })
 
-  it('ignores rows without a valid createdAt', () => {
-    expect(
-      countRecentFailedNotifications(
-        [{ status: 'failed', createdAt: null }, { status: 'failed' }],
-        24 * HOUR,
-        now,
-      ),
-    ).toBe(0)
+  it('при повторе запросов сохраняет пространство из ключа кеша', async () => {
+    const headers: (string | null)[] = []
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'vps_space_id' ? 'space-changed' : null })
+    vi.stubGlobal('fetch', async (_url: string, opts: RequestInit) => {
+      headers.push(new Headers(opts.headers).get('X-Space-Id'))
+      return Response.json({})
+    })
+    try {
+      await snapshotQueryOptions('space-a').queryFn()
+      await dashboardStatsQueryOptions('space-b').queryFn()
+      await ratesQueryOptions('https://a.test', 'space-c').queryFn()
+      expect(headers).toEqual(['space-a', 'space-b', 'space-c'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('разделяет источники курсов', () => {
+    expect(ratesQueryOptions('https://a.test').queryKey).not.toEqual(ratesQueryOptions('https://b.test').queryKey)
   })
 })

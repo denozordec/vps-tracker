@@ -12,23 +12,23 @@ export function accountBalanceApi(account: {
 }
 
 export function accountBalanceCurrency(account: {
-  balance_currency?: string
-  balanceCurrency?: string
-  currency?: string
+  balance_currency?: string | null
+  balanceCurrency?: string | null
+  currency?: string | null
 }): string {
-  return account.balance_currency ?? account.balanceCurrency ?? account.currency ?? 'RUB'
+  return account.balance_currency?.trim() || account.balanceCurrency?.trim() || account.currency?.trim() || 'RUB'
 }
 
-/** Валюта баланса: валюта аккаунта → baseCurrency хостера → balance_currency/currency. */
 export function effectiveAccountBalanceCurrency(
   account: {
-    balance_currency?: string
-    balanceCurrency?: string
-    currency?: string
+    balance_currency?: string | null
+    balanceCurrency?: string | null
+    currency?: string | null
   },
   provider?: { baseCurrency?: string | null } | null,
+  fallback = 'RUB',
 ): string {
-  return resolveProviderCurrency(provider, account.currency ?? accountBalanceCurrency(account))
+  return resolveProviderCurrency(provider, account.currency?.trim() || account.balance_currency?.trim() || account.balanceCurrency, fallback)
 }
 
 export function syncFallbackCurrency(

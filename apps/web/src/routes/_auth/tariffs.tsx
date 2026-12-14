@@ -58,6 +58,7 @@ function tariffDisplayId(t: ActiveTariff): string {
 function TariffsPage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const accounts = useMemo(() => new Map(snapshot?.providerAccounts.map((a) => [a.id, a])), [snapshot?.providerAccounts])
   const [filters, setFilters] = useState<TariffFiltersState>(buildDefaultTariffFilters())
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>(() => ({
     ...INITIAL_COLUMN_VISIBILITY,
@@ -68,7 +69,7 @@ function TariffsPage() {
     localStorage.setItem('tariffs-column-visibility', JSON.stringify(columnVisibility))
   }, [columnVisibility])
 
-  const providerById = snapshot ? providerByIdMap(snapshot.providers) : new Map()
+  const providerById = useMemo(() => providerByIdMap(snapshot?.providers ?? []), [snapshot?.providers])
   const syncableCount = snapshot
     ? billmanagerSyncableAccounts(snapshot.providerAccounts, snapshot.providers).length
     : 0
@@ -140,7 +141,7 @@ function TariffsPage() {
       const accounts = billmanagerSyncableAccounts(snapshot.providerAccounts, snapshot.providers)
       let tariffsCount = 0
       for (const a of accounts) {
-        const res = (await api.syncAccount(a.id)) as {
+        const res = (await api.syncAccount(a.id, { onlyTariffs: true })) as {
           synced?: { tariffsCount?: number }
         }
         tariffsCount += res?.synced?.tariffsCount ?? 0
@@ -185,11 +186,11 @@ function TariffsPage() {
         header: 'Аккаунт',
         icon: UserRoundIcon,
         sortValue: (t) => {
-          const acc = snapshot?.providerAccounts.find((a) => a.id === t.providerAccountId)
+          const acc = accounts.get(t.providerAccountId)
           return acc ? accountSelectLabel(acc, providerById) : ''
         },
         cell: (t) => {
-          const acc = snapshot?.providerAccounts.find((a) => a.id === t.providerAccountId)
+          const acc = accounts.get(t.providerAccountId)
           if (!acc) return '—'
           const providerName = providerById.get(acc.providerId)?.name ?? '—'
           return dataGridCellStack(acc.name, providerName)
@@ -215,7 +216,7 @@ function TariffsPage() {
         sortValue: (t) => Number(t.monthlyRate ?? 0),
         cell: (t) => (
           <span className="tabular-nums font-medium">
-            {formatCurrency(Number(t.monthlyRate ?? 0), t.currency ?? 'RUB')}
+            {t.monthlyRate == null ? '—' : formatCurrency(Number(t.monthlyRate), t.currency ?? 'RUB')}
           </span>
         ),
       },
@@ -262,7 +263,7 @@ function TariffsPage() {
         ),
       },
     ],
-    [snapshot, providerById],
+    [accounts, providerById],
   )
 
   const columnVisibilityOptions = useMemo(

@@ -4,7 +4,10 @@ import {
   aggregateDashboardExpensesByMonthYear,
   aggregatePaymentsByMonthYear,
   isExpensePayment,
+  transactionAmounts,
 } from './chart-analytics'
+import { aggregateBurnByProject, filterPaymentsByPeriod, filterVpsByProjectKeys } from './project-analytics'
+import { convertWithProviderRate, convertCurrency, normalizeRatesPayload } from './format'
 import type { Payment, Settings, Vps } from '@/types/entities'
 
 const settings: Settings[] = [{ id: 's1', baseCurrency: 'RUB' }]
@@ -26,6 +29,53 @@ const activeVps: Vps = {
 }
 
 describe('chart-analytics', () => {
+  it('keeps cents on actual payments, including the first day of a month', () => {
+    const p: Payment = { id: 'p', type: 'monthly_debit', amount: 0.15, currency: 'RUB', date: '2026-03-01', providerAccountId: 'a' }
+    const result = aggregateDashboardExpensesByMonthYear([p], [], [activeVps], [], 2026, settings, null)
+    expect(result.mode).toBe('actual')
+    expect(result.rows[2]?.amount).toBe(0.15)
+    const missing = aggregateDashboardExpensesByMonthYear([{ ...p, currency: 'EUR' }], [], [activeVps], [], 2026, settings, null)
+    expect(missing.mode).toBe('actual')
+    expect(missing.rows[2]?.amount).toBeNaN()
+  })
+
+  it('uses the exchange base, valid parity and the actual provider rate when available', () => {
+    const rates = normalizeRatesPayload({ base: 'usd', rates: { eur: 1, rub: 85 } })
+    expect(convertCurrency(2, 'RUB', 'EUR', rates)).toBeCloseTo(2 / 85)
+    expect(convertWithProviderRate(2, 'EUR', null, { baseCurrency: 'USD' }, rates))
+      .toEqual({ value: 2, source: 'global', currency: 'USD' })
+    expect(convertWithProviderRate(2, 'EUR', { eurRate: '94,5' }, settings, rates).value).toBe(189)
+    expect(convertWithProviderRate(2, 'GBP', null, settings, rates))
+      .toEqual({ value: 2, source: 'no-rates', currency: 'GBP' })
+  })
+
+  it('counts calendar months through today without rolling past February', () => {
+    const payments: Payment[] = ['2025-12-31', '2026-01-01', '2026-03-31', '2026-04-01'].map((date) => ({
+      id: date, type: 'monthly_debit', currency: 'RUB', amount: 1, date, providerAccountId: 'a',
+    }))
+    expect(filterPaymentsByPeriod(payments, '3m', new Date(2026, 2, 31))).toEqual(payments.slice(1, 3))
+  })
+
+  it('assigns the VPS once by project id even if the old name points elsewhere', () => {
+    const projects = [{ id: 'p', name: 'Old' }, { id: 'q', name: 'New' }]
+    const vps = [{ ...activeVps, monthlyRate: 1.25, projectId: 'q', project: 'Old' }]
+    expect(filterVpsByProjectKeys(vps, ['p'], projects)).toHaveLength(0)
+    expect(aggregateBurnByProject(vps, projects, { settings, providers: [], ratesData: null }))
+      .toMatchObject([{ key: 'q', expense: 1.25 }])
+  })
+
+  it('applies the account provider rate to both payments and debits', () => {
+    const providers = [{ id: 'p', name: 'host', apiType: 'billmanager' as const, eurRate: '95' }]
+    const providerAccounts = [{ id: 'a', name: 'account', providerId: 'p', balanceCurrency: 'EUR' }]
+    const { transactionValue } = transactionAmounts({ settings, providers, providerAccounts }, null)
+    const row = { id: '1', date: '2026-03-01', providerAccountId: 'a', currency: 'EUR', amount: 0.1 }
+    expect(transactionValue({ ...row, type: 'topup', currency: '' })).toBe(9.5)
+    const result = aggregateDashboardExpensesByMonthYear(
+      [{ ...row, type: 'direct_vps_payment' }], [{ ...row, direction: 'debit' }], [], providers, 2026, settings, null, transactionValue,
+    )
+    expect(result.rows[2]?.amount).toBe(19)
+  })
+
   it('treats topups as income, not expense', () => {
     expect(isExpensePayment('provider_balance_topup')).toBe(false)
     expect(isExpensePayment('direct_vps_payment')).toBe(true)
@@ -45,8 +95,9 @@ describe('chart-analytics', () => {
       },
     ]
 
-    const all = aggregatePaymentsByMonthYear(payments, 2026, settings, null, 'all')
-    const expenseOnly = aggregatePaymentsByMonthYear(payments, 2026, settings, null, 'expense')
+    const { transactionValue } = transactionAmounts({ settings, providers: [], providerAccounts: [] }, null)
+    const all = aggregatePaymentsByMonthYear(payments, 2026, transactionValue, 'all')
+    const expenseOnly = aggregatePaymentsByMonthYear(payments, 2026, transactionValue, 'expense')
 
     expect(all[2]?.amount).toBe(1000)
     expect(expenseOnly[2]?.amount).toBe(0)

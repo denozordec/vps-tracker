@@ -1,5 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm'
-import { getDb, schema } from '../index.js'
+import { getDb, getSqlite, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
 import { generateId } from './utils.js'
 
@@ -19,6 +19,26 @@ function normalize(input: Partial<Row>) {
 }
 
 export const paymentsRepository = {
+  addSynced(source: string, payments: (Omit<Row, 'id' | 'spaceId'> & { externalId: string } | null)[]): number {
+    if (!payments.length) return 0
+    const sqlite = getSqlite()
+    const spaceId = getCurrentSpaceId()
+    const insert = sqlite.prepare(`
+      INSERT INTO payments (id, spaceId, type, date, amount, currency, providerAccountId, vpsId, note)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING
+    `)
+    return sqlite.transaction(() => {
+      let count = 0
+      for (const p of payments) {
+        if (!p?.externalId || !p.providerAccountId || !Number.isFinite(p.amount) || p.amount <= 0) continue
+        // Один и тот же комментарий может встречаться у разных транзакций.
+        const id = `pay-${source}-${p.providerAccountId}-${p.externalId}`
+        count += insert.run(id, spaceId, p.type, p.date, p.amount, p.currency, p.providerAccountId, p.vpsId, p.note).changes
+      }
+      return count
+    })()
+  },
   list(): Row[] {
     const spaceId = getCurrentSpaceId()
     return getDb()

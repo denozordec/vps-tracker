@@ -556,6 +556,22 @@ export function ensureRuntimeSchema(sqlite: Database.Database): void {
   rebuildVpsDomainsBindingUnique(sqlite)
   ensureMainSpace(sqlite)
   backfillSpaceIds(sqlite)
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS notification_space_status_created ON notification_log(spaceId, status, createdAt);
+    CREATE INDEX IF NOT EXISTS sync_space_started ON sync_log(spaceId, startedAt);
+    CREATE INDEX IF NOT EXISTS sync_account_started ON sync_log(spaceId, accountId, startedAt);
+    CREATE INDEX IF NOT EXISTS sync_account_finished ON sync_log(spaceId, accountId, status, finishedAt);
+    CREATE INDEX IF NOT EXISTS health_space_vps_checked ON vps_health_checks(spaceId, vpsId, checkedAt);
+    CREATE INDEX IF NOT EXISTS vps_account ON vps(providerAccountId);
+    CREATE INDEX IF NOT EXISTS payments_account ON payments(providerAccountId);
+    CREATE INDEX IF NOT EXISTS payments_space_date ON payments(spaceId, date);
+    CREATE INDEX IF NOT EXISTS ledger_space_date ON balance_ledger(spaceId, date);
+    CREATE INDEX IF NOT EXISTS ledger_space_account_currency ON balance_ledger(spaceId, providerAccountId, currency, direction, amount);
+    CREATE INDEX IF NOT EXISTS ipregion_space_probe_created ON ipregion_runs(spaceId, probePublicIp, createdAt, id);
+    CREATE INDEX IF NOT EXISTS ipregion_space_created ON ipregion_runs(spaceId, createdAt, id);
+    CREATE INDEX IF NOT EXISTS censorcheck_space_probe_created ON censorcheck_runs(spaceId, probePublicIp, createdAt, id);
+    CREATE INDEX IF NOT EXISTS censorcheck_space_created ON censorcheck_runs(spaceId, createdAt, id);
+  `)
   // Non-main spaces' notification_state rows written before key prefixing would block main's inserts.
   sqlite.exec(
     `UPDATE notification_state SET key = spaceId || '::' || key

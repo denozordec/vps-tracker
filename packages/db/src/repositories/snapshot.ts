@@ -27,11 +27,10 @@ export interface Snapshot {
   vpsGrants: ReturnType<typeof vpsGrantsRepository.listToSpace>
 }
 
-function listVpsWithShared(): VpsDto[] {
-  const spaceId = getCurrentSpaceId()
+function listVpsWithShared(grants = vpsGrantsRepository.listToSpace(getCurrentSpaceId())): VpsDto[] {
   const owned = vpsRepository.list()
+  if (!grants.length) return owned
   const ownedIds = new Set(owned.map((v) => v.id))
-  const grants = vpsGrantsRepository.listToSpace(spaceId)
   const sharedIds = grants.map((g) => g.vpsId).filter((id) => !ownedIds.has(id))
   const sharedRows = vpsRepository.listByIds(sharedIds)
   const grantByVps = new Map(grants.map((g) => [g.vpsId, g]))
@@ -49,28 +48,23 @@ function listVpsWithShared(): VpsDto[] {
   return [...owned, ...shared]
 }
 
-export type DashboardSnapshot = Pick<
-  Snapshot,
-  'vps' | 'providers' | 'providerAccounts' | 'payments' | 'balanceLedger' | 'syncLog'
->
-
-/** What dashboard stats read — skips tariffs, domains, projects and settings of the full snapshot. */
-export function getDashboardSnapshot(): DashboardSnapshot {
+/** Статистике нужны только остатки и последний синк аккаунта, без истории операций. */
+export function getDashboardSnapshot() {
   return {
     vps: listVpsWithShared(),
     providers: providersRepository.list(),
     providerAccounts: providerAccountsRepository.list(),
-    payments: paymentsRepository.list(),
-    balanceLedger: balanceLedgerRepository.list(),
-    syncLog: syncLogRepository.listRecent(50),
+    settings: settingsRepository.list(),
+    balanceLedger: balanceLedgerRepository.totalsByAccount(),
   }
 }
 
 export function getSnapshot(): Snapshot {
   const spaceId = getCurrentSpaceId()
+  const vpsGrants = vpsGrantsRepository.listToSpace(spaceId)
   return {
     spaceId,
-    vps: listVpsWithShared(),
+    vps: listVpsWithShared(vpsGrants),
     serverProjects: projectsRepository.list(),
     providers: providersRepository.list(),
     providerAccounts: providerAccountsRepository.list(),
@@ -81,7 +75,7 @@ export function getSnapshot(): Snapshot {
     tariffSyncOptions: tariffSyncOptionsRepository.list(),
     syncLog: syncLogRepository.listRecent(50),
     vpsDomains: vpsDomainsRepository.list(),
-    vpsGrants: vpsGrantsRepository.listToSpace(spaceId),
+    vpsGrants,
   }
 }
 

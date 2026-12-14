@@ -4,6 +4,7 @@
 
 import { eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, getSqlite, schema } from '@cfdm/db'
+import { paymentsRepository } from '@cfdm/db/repositories/payments'
 import { findSyncedVps } from '../providers/find-synced-vps.js'
 
 import type { UserApiSyncAccount } from './context.js'
@@ -12,12 +13,10 @@ import { mapOperationToPayment, mapServerToVps } from './mappers.js'
 import {
   fetchBalance,
   fetchOperations,
-  fetchPlanCostIndex,
+  fetchPlanCatalog,
   fetchServersWithDetails,
-  fetchTariffList,
   augmentTariffMapFromPlanIndex,
   type UserApiBalanceResult,
-  type UserApiPlanCostIndex,
 } from './operations.js'
 
 export interface SyncFromUserApiOptions {
@@ -79,20 +78,18 @@ export async function syncFromUserApi(
 
   const fallbackCurrency = syncFallbackCurrency(account)
 
-  const [servers, balanceInfo, tariffItems, operations, planIndex] = await Promise.all([
+  const [servers, balanceInfo, catalog, operations] = await Promise.all([
     fetchVpsData ? fetchServersWithDetails(apiBaseUrl, credentials) : [],
     fetchVpsData
       ? fetchBalance(apiBaseUrl, credentials, fallbackCurrency).catch(() => null)
       : null,
-    fetchTariffs
-      ? fetchTariffList(apiBaseUrl, credentials, fallbackCurrency).catch(() => [])
-      : [],
+    fetchTariffs || fetchVpsData
+      ? fetchPlanCatalog(apiBaseUrl, credentials, fallbackCurrency, fetchVpsData, apiType, account.billingMode).catch(() => null)
+      : null,
     fetchVpsData ? fetchOperations(apiBaseUrl, credentials).catch(() => []) : [],
-    fetchVpsData
-      ? fetchPlanCostIndex(apiBaseUrl, credentials).catch(() => new Map() as UserApiPlanCostIndex)
-      : (new Map() as UserApiPlanCostIndex),
   ])
 
+  const { items: tariffItems, index: planIndex } = catalog ?? { items: [], index: new Map() }
   const tariffByPlanId = new Map(tariffItems.map((t) => [t.externalId, t]))
   augmentTariffMapFromPlanIndex(planIndex, fallbackCurrency, tariffByPlanId)
 
@@ -127,6 +124,8 @@ export async function syncFromUserApi(
         } catch {
           userOverrides = []
         }
+        // Сбой каталога не должен стирать последнюю известную цену.
+        const pricing = catalog ? vps : existing
         const merged = {
           ip: vps.ip,
           ipv6: vps.ipv6,
@@ -137,10 +136,10 @@ export async function syncFromUserApi(
           datacenter: vps.datacenter,
           os: vps.os,
           status: vps.status,
-          tariffType: vps.tariffType,
-          currency: vps.currency,
-          dailyRate,
-          monthlyRate,
+          tariffType: pricing.tariffType,
+          currency: pricing.currency,
+          dailyRate: pricing.dailyRate,
+          monthlyRate: pricing.monthlyRate,
           paidUntil,
           notes,
         }
@@ -226,38 +225,11 @@ export async function syncFromUserApi(
 
   let paymentsCount = 0
   if (fetchVpsData) {
-    const existingPaymentRows = db
-      .select({ note: schema.payments.note })
-      .from(schema.payments)
-      .where(eq(schema.payments.providerAccountId, accountId))
-      .all()
-    const existingPayments = new Set(
-      existingPaymentRows.map((r) => r.note).filter((n): n is string => Boolean(n)),
+    paymentsCount = paymentsRepository.addSynced(
+      idPrefix,
+      operations.map((item) => mapOperationToPayment(item, apiType, accountId, fallbackCurrency)),
     )
-
-    for (const item of operations) {
-      const payment = mapOperationToPayment(item, apiType, accountId, fallbackCurrency)
-      if (!payment) continue
-      const note = payment.note
-      if (existingPayments.has(note)) continue
-      const payId = `pay-${idPrefix}-${accountId}-${payment.externalId}`
-      db.insert(schema.payments)
-        .values({
-          spaceId: getCurrentSpaceId(),
-          id: payId,
-          type: payment.type,
-          date: payment.date,
-          amount: payment.amount,
-          currency: payment.currency,
-          providerAccountId: payment.providerAccountId,
-          vpsId: payment.vpsId,
-          note,
-        })
-        .run()
-      existingPayments.add(note)
-      paymentsCount++
-      syncSummary.paymentsAdded += 1
-    }
+    syncSummary.paymentsAdded = paymentsCount
   }
 
   if (fetchVpsData && balanceInfo) {

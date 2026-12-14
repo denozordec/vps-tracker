@@ -1,6 +1,6 @@
 import { accountBalanceApi } from './account-balance.js'
 import { isSyncApiType } from '../contracts/provider.js'
-import { getPaidUntilDate, type PaidUntilContext } from './paid-until.js'
+import { calendarDaysBetween, ledgerBalances, paidUntilDates, type PaidUntilContext } from './paid-until.js'
 
 export const STALE_SYNC_HOURS = 48
 
@@ -19,6 +19,7 @@ export interface HealthProviderAccount {
   balanceCurrency?: string | null
   currency?: string | null
   apiCredentialsSet?: boolean
+  lastOkSyncAt?: string | null
   balanceAlertBelow?: number | null
 }
 
@@ -50,43 +51,19 @@ export interface InventoryHealthInput extends PaidUntilContext {
   syncLog?: HealthSyncLogRow[]
 }
 
-function ledgerRowsInAccountCurrency(
-  account: HealthProviderAccount,
-  balanceLedger: HealthBalanceLedgerRow[],
-): HealthBalanceLedgerRow[] {
-  const cur = (account.balance_currency || account.balanceCurrency || account.currency || '').trim()
-  const rows = balanceLedger.filter((row) => row.providerAccountId === account.id)
-  if (!cur) return rows
-  return rows.filter((row) => !row.currency || row.currency === cur)
-}
-
-function ledgerBalanceInCurrency(
-  account: HealthProviderAccount,
-  balanceLedger: HealthBalanceLedgerRow[],
-): number {
-  const filtered = ledgerRowsInAccountCurrency(account, balanceLedger)
-  const credits = filtered
-    .filter((r) => r.direction === 'credit')
-    .reduce((acc, r) => acc + Number(r.amount || 0), 0)
-  const debits = filtered
-    .filter((r) => r.direction === 'debit')
-    .reduce((acc, r) => acc + Number(r.amount || 0), 0)
-  return credits - debits
+function balanceMismatch(account: HealthProviderAccount, ledger?: number): boolean {
+  const apiBalance = accountBalanceApi(account)
+  if (apiBalance == null || ledger == null || !Number.isFinite(ledger)) return false
+  const diff = Math.abs(apiBalance - ledger)
+  const tol = Math.max(10, Math.abs(apiBalance) * 0.05)
+  return diff > tol
 }
 
 export function accountHasApiLedgerMismatch(
   account: HealthProviderAccount,
   balanceLedger: HealthBalanceLedgerRow[],
 ): boolean {
-  const apiBalance = accountBalanceApi(account)
-  if (apiBalance == null) return false
-  const rows = ledgerRowsInAccountCurrency(account, balanceLedger)
-  if (rows.length === 0) return false
-  const ledger = ledgerBalanceInCurrency(account, balanceLedger)
-  if (!Number.isFinite(ledger)) return false
-  const diff = Math.abs(apiBalance - ledger)
-  const tol = Math.max(10, Math.abs(apiBalance) * 0.05)
-  return diff > tol
+  return balanceMismatch(account, ledgerBalances([account], balanceLedger).get(account.id))
 }
 
 export function lastOkSyncFinishedAt(
@@ -102,28 +79,31 @@ export function lastOkSyncFinishedAt(
   return best
 }
 
-export function countExpiringWithin7Days(input: InventoryHealthInput, now = new Date()): number {
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const in7Days = new Date(now)
-  in7Days.setDate(in7Days.getDate() + 7)
-  const ctx = { ...input, now }
-  return input.vps.filter((v) => {
-    if (v.status !== 'active') return false
-    const d = getPaidUntilDate(v, ctx)
-    if (d == null) return false
-    return d >= todayStart && d <= in7Days
-  }).length
+export function expiryStats(input: PaidUntilContext, now = input.now ?? new Date()) {
+  let minRunwayDays: number | null = null
+  let overdue = 0
+  let expiringWithin7Days = 0
+  for (const date of paidUntilDates({ ...input, now }).values()) {
+    const days = calendarDaysBetween(date, now)
+    if (days < 0) overdue++
+    else if (days <= 7) expiringWithin7Days++
+    minRunwayDays = Math.min(minRunwayDays ?? Infinity, Math.max(0, days))
+  }
+  return { minRunwayDays, overdue, expiringWithin7Days }
 }
 
-export function computeInventoryHealth(input: InventoryHealthInput): InventoryIssue[] {
-  const { vps, providerAccounts, providers = [], balanceLedger, syncLog = [] } = input
-  const providerById = new Map(providers.map((p) => [p.id, p]))
-  const now = new Date()
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const in7Days = new Date(now)
-  in7Days.setDate(in7Days.getDate() + 7)
-  const ctx = { ...input, now }
+export function countExpiringWithin7Days(input: InventoryHealthInput, now = input.now ?? new Date()): number {
+  return expiryStats(input, now).expiringWithin7Days
+}
 
+export function isLowBalance(a: HealthProviderAccount): boolean {
+  const threshold = Number(a.balanceAlertBelow)
+  const balance = accountBalanceApi(a)
+  return Number.isFinite(threshold) && threshold > 0 && balance != null && balance < threshold
+}
+
+export function computeInventoryHealth(input: InventoryHealthInput, expiry = expiryStats(input)): InventoryIssue[] {
+  const { vps, providerAccounts, providers = [], balanceLedger, syncLog = [], now = new Date() } = input
   const issues: InventoryIssue[] = []
 
   const noRate = vps.filter((v) => {
@@ -138,45 +118,25 @@ export function computeInventoryHealth(input: InventoryHealthInput): InventoryIs
     issues.push({ key: 'no-rate', title: 'Нет ставки или валюты', count: noRate.length, to: '/vps?health=no-rate' })
   }
 
-  const paidOverdue = vps.filter((v) => {
-    if (v.status !== 'active') return false
-    const d = getPaidUntilDate(v, ctx)
-    return d != null && d < todayStart
-  })
-  if (paidOverdue.length) {
+  if (expiry.overdue) {
     issues.push({
       key: 'paid-overdue',
       title: 'Просрочена оплата (оценка)',
-      count: paidOverdue.length,
+      count: expiry.overdue,
       to: '/vps?health=paid-overdue',
     })
   }
 
-  const expiringSoon = vps.filter((v) => {
-    if (v.status !== 'active') return false
-    const d = getPaidUntilDate(v, ctx)
-    if (d == null) return false
-    return d >= todayStart && d <= in7Days
-  })
-  if (expiringSoon.length) {
+  if (expiry.expiringWithin7Days) {
     issues.push({
       key: 'expiring-soon',
       title: 'Истекает в течение 7 дней',
-      count: expiringSoon.length,
+      count: expiry.expiringWithin7Days,
       to: '/vps?health=expiring-soon',
     })
   }
 
-  const syncAccounts = providerAccounts.filter((a) => {
-    const p = providerById.get(a.providerId)
-    return isSyncApiType(p?.apiType) && Boolean((p?.apiBaseUrl || '').trim()) && a.apiCredentialsSet
-  })
-  const staleMs = STALE_SYNC_HOURS * 60 * 60 * 1000
-  const staleAccounts = syncAccounts.filter((a) => {
-    const t = lastOkSyncFinishedAt(a.id, syncLog)
-    if (t == null) return true
-    return now.getTime() - t > staleMs
-  })
+  const staleAccounts = getStaleSyncAccountIds(providerAccounts, providers, syncLog, now)
   if (staleAccounts.length) {
     issues.push({
       key: 'stale-sync',
@@ -187,12 +147,7 @@ export function computeInventoryHealth(input: InventoryHealthInput): InventoryIs
     })
   }
 
-  const lowBalanceAccounts = providerAccounts.filter((a) => {
-    const threshold = Number(a.balanceAlertBelow ?? 0)
-    if (!Number.isFinite(threshold) || threshold <= 0) return false
-    const balance = accountBalanceApi(a)
-    return balance != null && balance < threshold
-  })
+  const lowBalanceAccounts = providerAccounts.filter(isLowBalance)
   if (lowBalanceAccounts.length) {
     issues.push({
       key: 'low-balance',
@@ -202,7 +157,7 @@ export function computeInventoryHealth(input: InventoryHealthInput): InventoryIs
     })
   }
 
-  const mismatchAccounts = providerAccounts.filter((a) => accountHasApiLedgerMismatch(a, balanceLedger))
+  const mismatchAccounts = getBalanceMismatchAccountIds(providerAccounts, balanceLedger)
   if (mismatchAccounts.length) {
     issues.push({
       key: 'balance-mismatch',
@@ -234,8 +189,10 @@ export function getStaleSyncAccountIds(
   const staleMs = STALE_SYNC_HOURS * 60 * 60 * 1000
   return syncAccounts
     .filter((a) => {
-      const t = lastOkSyncFinishedAt(a.id, syncLog)
-      if (t == null) return true
+      const t = a.lastOkSyncAt === undefined
+        ? lastOkSyncFinishedAt(a.id, syncLog)
+        : Date.parse(a.lastOkSyncAt ?? '')
+      if (t == null || !Number.isFinite(t)) return true
       return now.getTime() - t > staleMs
     })
     .map((a) => a.id)
@@ -245,5 +202,6 @@ export function getBalanceMismatchAccountIds(
   providerAccounts: HealthProviderAccount[],
   balanceLedger: HealthBalanceLedgerRow[],
 ): string[] {
-  return providerAccounts.filter((a) => accountHasApiLedgerMismatch(a, balanceLedger)).map((a) => a.id)
+  const balances = ledgerBalances(providerAccounts, balanceLedger)
+  return providerAccounts.filter((a) => balanceMismatch(a, balances.get(a.id))).map((a) => a.id)
 }

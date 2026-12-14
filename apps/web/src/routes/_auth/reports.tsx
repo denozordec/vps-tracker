@@ -1,3 +1,4 @@
+import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -23,12 +24,11 @@ import {
   type ReportsFiltersState,
 } from '@/components/reports-filters-toolbar'
 import { exportVpsCsv } from '@/lib/export-csv'
-import { formatCurrency, normalizeRatesPayload } from '@/lib/format'
+import { formatCurrency, vpsTariffMonthlyBurn } from '@/lib/format'
 import {
   filterPaymentsByPeriod,
   filterPaymentsByProjectKeys,
   filterVpsByProjectKeys,
-  paymentsInTrendWindow,
   projectKeysFromSearch,
   sumVpsMonthlyBurn,
   type ReportsPeriod,
@@ -50,11 +50,14 @@ function ReportsPage() {
   const search = Route.useSearch()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const { transactionValue } = useMemo(
+    () => transactionAmounts(snapshot, ratesData),
+    [snapshot, ratesData],
+  )
   const [filters, setFilters] = useState<ReportsFiltersState>(buildDefaultReportsFilters())
 
-  const projects = snapshot?.serverProjects ?? []
+  const projects = useMemo(() => snapshot?.serverProjects ?? [], [snapshot?.serverProjects])
 
   useEffect(() => {
     const keys = projectKeysFromSearch(search.project, projects)
@@ -81,7 +84,7 @@ function ReportsPage() {
   }, [snapshot, filters.projectKeys, filters.period, projects])
 
   const trendPayments = useMemo(
-    () => paymentsInTrendWindow(filteredPayments, filters.period),
+    () => filters.period === 'all' ? filterPaymentsByPeriod(filteredPayments, '12m') : filteredPayments,
     [filteredPayments, filters.period],
   )
 
@@ -101,7 +104,7 @@ function ReportsPage() {
         vcpu: v.vcpu,
         ramGb: v.ramGb,
         diskGb: v.diskGb,
-        monthlyRate: v.monthlyRate ?? 0,
+        monthlyRate: vpsTariffMonthlyBurn(v),
         currency: v.currency,
       })),
       `vps-report${suffix}.csv`,
@@ -220,7 +223,6 @@ function ReportsPage() {
               <MonthlyExpenseChart
                 vps={filteredVps}
                 providers={snap.providers}
-                providerAccounts={snap.providerAccounts}
                 settings={snap.settings}
                 ratesData={ratesData}
                 title={expenseTitle}
@@ -228,12 +230,12 @@ function ReportsPage() {
               <PaymentsPieChart
                 payments={filteredPayments}
                 settings={snap.settings}
-                ratesData={ratesData}
+                transactionValue={transactionValue}
               />
               <MonthlyTrendChart
                 payments={trendPayments}
                 settings={snap.settings}
-                ratesData={ratesData}
+                transactionValue={transactionValue}
                 className="lg:col-span-2"
               />
             </ChartsGrid>

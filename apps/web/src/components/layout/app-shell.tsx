@@ -151,6 +151,11 @@ const PARENT_ROUTE: Record<string, string> = {
 
 /** Shared ops chrome — etalon EvoBGP. @see docs/ui-design-contract.md */
 export function AppShell({ children }: { children: ReactNode }) {
+  return <SpaceProvider><SpaceShell>{children}</SpaceShell></SpaceProvider>
+}
+
+function SpaceShell({ children }: { children: ReactNode }) {
+  const { spaceId } = useSpaceId()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [searchOpen, setSearchOpen] = useState(false)
   useGlobalSearchHotkey(() => setSearchOpen(true))
@@ -163,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const parentTo = isDetail ? activeItem.to : PARENT_ROUTE[activeItem.to]
   const parentLabel = parentTo ? ROUTE_LABELS[parentTo] : null
 
-  const { data: stats } = useQuery(dashboardStatsQueryOptions())
+  const { data: stats } = useQuery(dashboardStatsQueryOptions(spaceId))
 
   const navGroups: NavGroup[] = NAV_GROUPS.map((group) => ({
     ...group,
@@ -193,7 +198,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   })).filter((g) => g.items.length > 0)
 
   return (
-    <SpaceProvider>
     <TooltipProvider delay={0}>
       <SidebarProvider
         style={
@@ -254,7 +258,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
       </SidebarProvider>
     </TooltipProvider>
-    </SpaceProvider>
   )
 }
 

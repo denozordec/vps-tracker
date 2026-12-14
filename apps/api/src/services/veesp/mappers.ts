@@ -1,3 +1,4 @@
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
 /**
  * Veesp API response → vps-tracker model mappers
  */
@@ -21,9 +22,7 @@ function dateToIso(value: string | undefined | null): string {
 }
 
 function parseNumber(raw: string | number | undefined | null): number {
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0
-  const n = Number.parseFloat(String(raw ?? '').replace(/[^\d.-]/g, ''))
-  return Number.isFinite(n) ? n : 0
+  return parseProviderNumber(raw) ?? 0
 }
 
 function roundRate(n: number): number {

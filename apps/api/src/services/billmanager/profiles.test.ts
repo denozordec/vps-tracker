@@ -561,6 +561,8 @@ describe('billmanager profiles', () => {
     expect(daily.diskType).toBe('SAS')
     expect(daily.monthlyRate).toBe(129)
     expect(daily.dailyRate).toBe(monthlyToDailyRate(129))
+    const explicit = mapVdsWithProfile(profile, { cost: '0,135 / day' }, 'p', 'a')
+    expect(explicit).toMatchObject({ tariffType: 'daily', dailyRate: 0.135, currency: 'RUB' })
   })
 
   it('FirstByte: shared balance → same paidUntil for all daily VPS', () => {
@@ -611,6 +613,8 @@ describe('billmanager profiles', () => {
     expect(out[1]!.paidUntil).toBe('2026-07-29')
     expect(out[2]!.paidUntil).toBe(monthly.paidUntil)
     expect(out[0]!.dailyRate).toBe(monthlyToDailyRate(129))
+    expect(applyFirstbyteSharedDailyPaidUntil([a, { ...b, currency: 'EUR' }], 86, asOf)[0]!.paidUntil).toBe('')
+    expect(applyFirstbyteSharedDailyPaidUntil([a, { ...b, status: 'paused' }], 86, asOf)[0]!.paidUntil).toBe('2026-08-08')
   })
 
   it('FirstByte: specs from vds.order by pricelist_id', () => {

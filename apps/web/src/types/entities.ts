@@ -41,6 +41,7 @@ export interface ProviderAccount {
   balance_currency?: string
   balanceCurrency?: string
   currency?: string
+  lastOkSyncAt?: string | null
   balanceAlertBelow?: number | null
   enoughmoneyto?: string
   balanceUpdatedAt?: string
@@ -91,7 +92,7 @@ export interface Vps {
 export interface Payment {
   id: string
   externalId?: string
-  type: PaymentType
+  type: PaymentType | 'topup'
   date: string
   amount: number
   currency: string

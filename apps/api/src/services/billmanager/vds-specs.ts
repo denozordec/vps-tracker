@@ -4,6 +4,7 @@
  */
 
 import { billmanagerRequest } from './client.js'
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
 import { elemToObject } from './parsers.js'
 import type { MappedVps } from './mappers.js'
 
@@ -101,11 +102,11 @@ function flattenModel(data: Record<string, unknown>): Record<string, string> {
 function parseRamToGb(raw: string): number {
   const s = String(raw || '').trim()
   if (!s) return 0
-  const n = parseFloat(s.replace(/[^\d.]/g, ''))
-  if (!Number.isFinite(n) || n <= 0) return 0
+  const n = parseProviderNumber(s) ?? 0
+  if (n <= 0) return 0
   // BM often stores RAM in MB for addons
   if (/mb/i.test(s) || (!/gb/i.test(s) && n >= 128)) {
-    return Math.max(0.5, Math.round((n / 1024) * 10) / 10)
+    return n / 1024
   }
   return n
 }

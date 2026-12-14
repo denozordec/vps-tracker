@@ -1,6 +1,7 @@
+import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   PlusIcon,
   CalendarIcon,
@@ -25,8 +26,8 @@ import { RowActions } from '@/components/row-actions'
 import { PaymentEditSheet, paymentFormDefaults } from '@/components/domain/payment-edit-sheet'
 import type { PaymentFormValues } from '@/lib/schemas'
 import type { Payment } from '@/types/entities'
-import { paymentTypeLabel, formatCurrency, convertCurrency, normalizeRatesPayload, toIsoCurrency } from '@/lib/format'
-import { providerByIdMap, accountSelectLabel } from '@/lib/billmanager'
+import { localDateKey, paymentTypeLabel, formatCurrency } from '@/lib/format'
+import { accountSelectLabel } from '@/lib/billmanager'
 
 export const Route = createFileRoute('/_auth/payments')({
   loader: ({ context: { queryClient } }) =>
@@ -38,8 +39,11 @@ function PaymentsPage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const { accounts, providerById, transactionCurrency, transactionValue } = useMemo(
+    () => transactionAmounts(snapshot, ratesData),
+    [snapshot, ratesData],
+  )
   const [open, setOpen] = useState(false)
   const [formDefaults, setFormDefaults] = useState<PaymentFormValues>(
     paymentFormDefaults(null, snapshot?.providerAccounts[0]?.id ?? ''),
@@ -49,7 +53,7 @@ function PaymentsPage() {
     mutationFn: (r: PaymentFormValues) => {
       const payload = {
         ...r,
-        vpsId: r.vpsId?.trim() || undefined,
+        vpsId: r.vpsId?.trim() || '',
       }
       return r.id
         ? api.update<Payment>('payments', r.id, payload as unknown as Partial<Payment>)
@@ -79,19 +83,17 @@ function PaymentsPage() {
     setFormDefaults(
       paymentFormDefaults({
         id: p.id,
-        type: p.type,
+        type: p.type === 'topup' ? 'provider_balance_topup' : p.type,
         date: p.date,
         amount: p.amount,
-        currency: p.currency,
-        providerAccountId: p.providerAccountId,
-        vpsId: (p as Payment & { vpsId?: string }).vpsId ?? '',
+        currency: transactionCurrency(p),
+        providerAccountId: p.providerAccountId ?? '',
+        vpsId: p.vpsId ?? '',
         note: p.note ?? '',
       }),
     )
     setOpen(true)
   }
-
-  const providerById = snapshot ? providerByIdMap(snapshot.providers) : new Map()
 
   const columns: DataGridColumn<Payment>[] = [
     {
@@ -105,11 +107,11 @@ function PaymentsPage() {
       header: 'Аккаунт',
       icon: UserRoundIcon,
       sortValue: (p) => {
-        const acc = snapshot?.providerAccounts.find((a) => a.id === p.providerAccountId)
+        const acc = accounts.get(p.providerAccountId)
         return acc ? accountSelectLabel(acc, providerById) : ''
       },
       cell: (p) => {
-        const acc = snapshot?.providerAccounts.find((a) => a.id === p.providerAccountId)
+        const acc = accounts.get(p.providerAccountId)
         if (!acc) return '—'
         const providerName = providerById.get(acc.providerId)?.name ?? '—'
         return dataGridCellStack(acc.name, providerName)
@@ -123,13 +125,14 @@ function PaymentsPage() {
     },
     {
       key: 'amount',
+      sortValue: transactionValue,
       header: 'Сумма',
       icon: CoinsIcon,
       headerClassName: 'text-right',
       className: 'text-right',
       cell: (p) => (
         <span className="tabular-nums font-medium">
-          {formatCurrency(p.amount, p.currency)}
+          {formatCurrency(p.amount, transactionCurrency(p))}
         </span>
       ),
     },
@@ -154,12 +157,24 @@ function PaymentsPage() {
     },
   ]
 
-  const sorted = [...(snapshot?.payments ?? [])].sort((a, b) => b.date.localeCompare(a.date))
-  const totalByCurrency = sorted.reduce<Record<string, number>>((acc, p) => {
-    const cur = p.currency ?? 'RUB'
-    acc[cur] = (acc[cur] ?? 0) + Number(p.amount || 0)
-    return acc
-  }, {})
+  const sorted = snapshot?.payments ?? []
+  const totalByCurrency: Record<string, number> = {}
+  let totalSum = 0
+  let recentSum = 0
+  let recentCount = 0
+  const now = new Date()
+  const today = localDateKey(now)
+  const cutoff = localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29))
+  for (const p of sorted) {
+    const cur = transactionCurrency(p)
+    totalByCurrency[cur] = (totalByCurrency[cur] ?? 0) + p.amount
+    const amount = transactionValue(p)
+    totalSum += amount
+    if (p.date >= cutoff && p.date.slice(0, 10) <= today) {
+      recentSum += amount
+      recentCount++
+    }
+  }
 
   return (
     <CrudListPage
@@ -208,21 +223,6 @@ function PaymentsPage() {
     >
       {(snap) => {
         const baseCurrency = (snap.settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-        const totalSum = snap.payments.reduce(
-          (acc, p) =>
-            acc + convertCurrency(Number(p.amount), toIsoCurrency(p.currency), baseCurrency, ratesData),
-          0,
-        )
-        const cutoff = new Date()
-        cutoff.setDate(cutoff.getDate() - 30)
-        const cutoffStr = cutoff.toISOString().slice(0, 10)
-        const recent = snap.payments.filter((p) => p.date >= cutoffStr)
-        const recentSum = recent.reduce(
-          (acc, p) =>
-            acc + convertCurrency(Number(p.amount), toIsoCurrency(p.currency), baseCurrency, ratesData),
-          0,
-        )
-
         return (
           <div className="flex flex-col gap-4">
             <KpiStatGrid
@@ -240,7 +240,7 @@ function PaymentsPage() {
                 },
                 {
                   label: 'За 30 дней',
-                  value: recent.length,
+                  value: recentCount,
                   icon: <CalendarIcon className="size-4" />,
                   hint: formatCurrency(recentSum, baseCurrency),
                 },
