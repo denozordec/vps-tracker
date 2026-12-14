@@ -33,6 +33,10 @@ describe('syncFallbackCurrency', () => {
 })
 
 describe('effectiveAccountBalanceCurrency', () => {
+  it('uses the reported balance currency before the provider default', () => {
+    expect(effectiveAccountBalanceCurrency({ currency: '', balanceCurrency: 'EUR' }, { baseCurrency: 'USD' })).toBe('EUR')
+  })
+
   it('uses account currency for balance display', () => {
     expect(
       effectiveAccountBalanceCurrency({ currency: 'USD', balance_currency: 'EUR' }, { baseCurrency: 'EUR' }),

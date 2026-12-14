@@ -2,6 +2,8 @@
  * UserAPI response → vps-tracker model mappers
  */
 
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
+import { roundMoney } from '@cfdm/shared/utils/billing'
 import { parseTariffPrice } from '@cfdm/db/repositories/tariffs'
 import type { UserApiType } from '@cfdm/shared/contracts/provider'
 
@@ -66,37 +68,14 @@ function calculateConstructorExtraCost(
   return extra
 }
 
-function roundRate(n: number): number {
-  return Math.round(n * 100) / 100
-}
-
 function ratesFromCost(
   cost: number,
   period: 'day' | 'month',
 ): { tariffType: string; dailyRate: number | null; monthlyRate: number | null } {
   if (period === 'month') {
-    return { tariffType: 'monthly', dailyRate: null, monthlyRate: roundRate(cost) }
+    return { tariffType: 'monthly', dailyRate: null, monthlyRate: roundMoney(cost) }
   }
-  const dailyRate = roundRate(cost)
-  return { tariffType: 'daily', dailyRate, monthlyRate: roundRate(dailyRate * 30) }
-}
-
-function resolveRatesFromTariffItem(
-  price: string,
-): { tariffType: string; dailyRate: number | null; monthlyRate: number | null } | null {
-  const parsed = parseTariffPrice(price)
-  if (parsed.amount == null || !Number.isFinite(parsed.amount)) return null
-
-  if (parsed.period === 'day') {
-    const dailyRate = roundRate(parsed.amount)
-    return { tariffType: 'daily', dailyRate, monthlyRate: roundRate(dailyRate * 30) }
-  }
-
-  return {
-    tariffType: 'monthly',
-    dailyRate: null,
-    monthlyRate: roundRate(parsed.amount),
-  }
+  return { tariffType: 'daily', dailyRate: cost, monthlyRate: roundMoney(cost * 30) }
 }
 
 function resolvePlanRates(
@@ -125,8 +104,8 @@ function resolvePlanRates(
 
   const tariff = tariffByPlanId?.get(planKey)
   if (tariff?.price) {
-    const fromTariff = resolveRatesFromTariffItem(tariff.price)
-    if (fromTariff) return fromTariff
+    const { amount, period } = parseTariffPrice(tariff.price)
+    if (amount != null && period) return ratesFromCost(amount, period)
   }
 
   return { tariffType: defaultType, dailyRate: null, monthlyRate: null }
@@ -255,12 +234,8 @@ export function mapOperationToPayment(
   currency = 'RUB',
 ): MappedPayment | null {
   if (op.type !== 1 || op.status !== 1 || op.purse !== 'real') return null
-  const raw = op.summ
-  const amount =
-    typeof raw === 'number'
-      ? raw
-      : Number.parseFloat(String(raw ?? '').replace(/[^\d.-]/g, '')) || 0
-  if (amount <= 0) return null
+  const amount = parseProviderNumber(op.summ)
+  if (amount == null || amount <= 0) return null
   const dateStr = op.created ? String(op.created).slice(0, 10) : new Date().toISOString().slice(0, 10)
   const label = apiType === 'vdsina' ? 'VDSina' : 'Macloud'
   return {

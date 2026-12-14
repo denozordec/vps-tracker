@@ -1,6 +1,7 @@
+import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   ServerIcon,
   AlertTriangleIcon,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react'
 
 import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
-import { dashboardStatsQueryOptions } from '@/queries/dashboard'
+import { dashboardTotals } from '@cfdm/shared/utils/billing'
 import { OpsDashboard, QuickActionGrid, type KpiStatCard, type QuickActionItem } from '@/components/reui-kit'
 import { QueryState } from '@/components/query-state'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
@@ -33,10 +34,9 @@ import { TabsContent } from '@cfdm/ui/components/tabs'
 import { CountedLineTabs } from '@/components/counted-line-tabs'
 import { StatusBadge } from '@/components/status-badge'
 
-import { computeInventoryHealth } from '@/lib/inventory-health'
+import { computeInventoryHealth, expiryStats } from '@/lib/inventory-health'
 import { buildAtRiskAccounts, type AtRiskAccount } from '@/lib/account-health'
-import { formatInBaseCurrency, normalizeRatesPayload, vpsStatusLabel, convertVpsMonthlyBurnToBase, convertWithProviderRate, formatCurrency } from '@/lib/format'
-import { providerByIdMap } from '@/lib/billmanager'
+import { formatInProviderCurrency, vpsStatusLabel, convertVpsMonthlyBurnToBase, formatCurrency, vpsTariffMonthlyBurn, effectiveVpsTariffCurrency } from '@/lib/format'
 import { exportActiveVpsCsv } from '@/lib/export-csv'
 import {
   ChartsGrid,
@@ -100,10 +100,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
 
 export const Route = createFileRoute('/_auth/dashboard')({
   loader: ({ context: { queryClient } }) =>
-    Promise.all([
-      queryClient.ensureQueryData(snapshotQueryOptions()),
-      queryClient.ensureQueryData(dashboardStatsQueryOptions()),
-    ]),
+    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: DashboardPage,
 })
 
@@ -113,11 +110,21 @@ function DashboardPage() {
   const navigate = useNavigate()
   const tabsRef = useRef<HTMLDivElement>(null)
   const [activeTab, setActiveTab] = useState('issues')
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
-  const { data: stats, isLoading: statsLoading } = useQuery(dashboardStatsQueryOptions())
+  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const { providerById, transactionValue } = useMemo(
+    () => transactionAmounts(snapshot, ratesData),
+    [snapshot, ratesData],
+  )
+
+  const health = useMemo(() => {
+    if (!snapshot) return null
+    const input = { ...snapshot, now: new Date(dataUpdatedAt) }
+    const expiry = expiryStats(input)
+    return { ...expiry, issues: computeInventoryHealth(input, expiry) }
+  }, [snapshot, dataUpdatedAt])
+  const totals = useMemo(() => snapshot && dashboardTotals(snapshot, ratesData), [snapshot, ratesData])
 
   return (
     <QueryState
@@ -135,9 +142,9 @@ function DashboardPage() {
     >
       {(snap) => {
           const activeVps = snap.vps.filter((v) => v.status === 'active')
-          const issues = computeInventoryHealth({ ...snap, syncLog: snap.syncLog ?? [] })
+          const { issues, minRunwayDays: runwayDays, expiringWithin7Days: expiringCount } = health!
+          const { monthlyBurnEstimate, totalBalanceApi, pricedVpsCount, balanceAccountCount, baseCurrency: baseCur } = totals!
           const atRisk = buildAtRiskAccounts(snap.providerAccounts, snap.providers, snap.syncLog ?? [])
-          const baseCur = snap.settings[0]?.baseCurrency ?? 'RUB'
 
           const issueColumns: DataGridColumn<InventoryIssue>[] = [
             {
@@ -197,13 +204,13 @@ function DashboardPage() {
               icon: CoinsIcon,
               headerClassName: 'text-right',
               className: 'text-right',
-              sortValue: (v) =>
-                v.tariffType === 'daily' ? Number(v.dailyRate || 0) * 30 : Number(v.monthlyRate || 0),
+              sortValue: (v) => convertVpsMonthlyBurnToBase(v, providerById.get(v.providerId), snap.settings, ratesData),
               cell: (v) => (
                 <span className="tabular-nums font-medium">
-                  {formatInBaseCurrency(
-                    v.tariffType === 'daily' ? Number(v.dailyRate || 0) * 30 : Number(v.monthlyRate || 0),
-                    v.currency,
+                  {formatInProviderCurrency(
+                    vpsTariffMonthlyBurn(v),
+                    effectiveVpsTariffCurrency(v, providerById.get(v.providerId)),
+                    providerById.get(v.providerId),
                     snap.settings,
                     ratesData,
                   )}
@@ -240,43 +247,15 @@ function DashboardPage() {
             },
           ]
 
-          const activeCount = stats?.activeVpsCount ?? activeVps.length
-          const totalCount = stats?.totalVpsCount ?? snap.vps.length
-          const expiringCount = stats?.expiringWithin7Days ?? 0
+          const activeCount = activeVps.length
+          const totalCount = snap.vps.length
           const issuesCount = issues.length
-          const providerById = providerByIdMap(snap.providers)
-          // Each account's balance is in its own currency — sum after converting, not raw (EUR + RUB ≠ ₽).
-          const balanceBase = snap.providerAccounts.reduce((sum, a) => {
-            if (a.balanceApi == null || !Number.isFinite(Number(a.balanceApi))) return sum
-            return (
-              sum +
-              convertWithProviderRate(
-                Number(a.balanceApi),
-                a.balanceCurrency || a.currency || baseCur,
-                providerById.get(a.providerId),
-                snap.settings,
-                ratesData,
-              ).value
-            )
-          }, 0)
-          const monthlyBurnBase = activeVps.reduce(
-            (sum, item) =>
-              sum +
-              convertVpsMonthlyBurnToBase(
-                item,
-                providerById.get(item.providerId),
-                snap.settings,
-                ratesData,
-              ),
-            0,
-          )
 
           const handleGoToIssues = () => {
             setActiveTab('issues')
             tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
 
-          const runwayDays = stats?.minRunwayDays
           const runwayLow = runwayDays != null && runwayDays < 14
 
           const kpiCards: KpiStatCard[] = [
@@ -296,26 +275,28 @@ function DashboardPage() {
             {
               id: 'burn',
               label: 'Расход в месяц',
-              value: formatCurrency(monthlyBurnBase, baseCur),
+              value: monthlyBurnEstimate != null ? formatCurrency(monthlyBurnEstimate, baseCur)
+                : pricedVpsCount ? 'Нет курса' : 'Нет данных',
               icon: <TrendingUpIcon className="size-4" />,
               iconClassName: 'text-info',
               to: '/reports',
               footer: (
                 <Badge variant="info-light" size="sm" radius="full">
-                  оценка
+                  {pricedVpsCount < activeCount ? `Цена у ${pricedVpsCount} из ${activeCount} VPS` : 'Оценка за 30 дней'}
                 </Badge>
               ),
             },
             {
               id: 'balance',
               label: 'Баланс API',
-              value: formatCurrency(balanceBase, baseCur),
+              value: totalBalanceApi != null ? formatCurrency(totalBalanceApi, baseCur)
+                : balanceAccountCount ? 'Нет курса' : 'Нет данных',
               icon: <WalletIcon className="size-4" />,
               iconClassName: 'text-success',
               to: '/accounts',
               footer: (
                 <Badge variant="success-light" size="sm" radius="full">
-                  API
+                  {balanceAccountCount} из {snap.providerAccounts.length} аккаунтов
                 </Badge>
               ),
             },
@@ -383,8 +364,7 @@ function DashboardPage() {
                 }
                 title="Дашборд"
                 description="Сводка по VPS, балансам и здоровью инвентаря"
-                kpiCards={statsLoading ? [] : kpiCards}
-                isLoading={statsLoading}
+                kpiCards={kpiCards}
               >
                 <div ref={tabsRef} className="scroll-mt-16">
                   <CountedLineTabs
@@ -408,10 +388,11 @@ function DashboardPage() {
                         <DashboardPaymentsChart
                           payments={snap.payments}
                           settings={snap.settings}
-                          ratesData={ratesData}
+                          transactionValue={transactionValue}
                           className="h-full"
                         />
                         <DashboardExpensesChart
+                          transactionValue={transactionValue}
                           payments={snap.payments}
                           balanceLedger={snap.balanceLedger ?? []}
                           vps={snap.vps}

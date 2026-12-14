@@ -1,3 +1,5 @@
+import { mapConcurrent } from '../map-concurrent.js'
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
 /**
  * Macloud / VDSina UserAPI operations
  */
@@ -140,18 +142,9 @@ function parseCredentials(baseUrl: string, credentials: string) {
   return { baseUrl: url, token }
 }
 
-function parseBalanceAmount(raw: string | number | undefined): number {
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0
-  const n = Number.parseFloat(String(raw ?? '').replace(/[^\d.-]/g, ''))
-  return Number.isFinite(n) ? n : 0
-}
-
 /** Парсит cost/full_cost тарифного плана UserAPI (число или строка). */
 export function parsePlanCost(raw: string | number | undefined | null): number | null {
-  if (raw == null || raw === '') return null
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
-  const n = Number.parseFloat(String(raw).replace(/[^\d.-]/g, ''))
-  return Number.isFinite(n) ? n : null
+  return parseProviderNumber(raw)
 }
 
 /** Ключ индекса тарифов: группа + plan id (ID плана уникален в рамках группы). */
@@ -272,14 +265,14 @@ function mapPlanToTariffItem(
     location: groupName,
     country: '',
     cpuModel: '',
-    orderAvailable: Boolean(plan.active && plan.enable),
+    orderAvailable: plan.active !== false && plan.enable !== false,
     price: cost != null ? formatUserApiTariffPrice(cost, inferPlanPeriod(plan), currency) : '',
   }
 }
 
-function normalizePlanInIndex(plan: UserApiServerPlan, groupId: number): UserApiServerPlan {
+function normalizePlanInIndex(plan: UserApiServerPlan, groupId: number, apiType?: string, billingMode?: string | null): UserApiServerPlan {
   const cost = effectivePlanCost(plan)
-  const period = inferPlanPeriod(plan)
+  const period = inferPlanPeriod(plan, apiType, billingMode)
   return {
     ...plan,
     'server-group': plan['server-group'] ?? groupId,
@@ -321,8 +314,10 @@ export async function fetchBalance(
     userApiRequest<UserApiBalanceInfo>(url, token, '/account.balance'),
     fetchAccount(url, token).catch(() => ({} as UserApiAccountInfo)),
   ])
+  const balance = parseProviderNumber(balanceData?.real)
+  if (balance == null) throw new Error('UserAPI не вернул числовой баланс')
   return {
-    balance: parseBalanceAmount(balanceData?.real),
+    balance,
     currency: fallbackCurrency || 'RUB',
     enoughmoneyto: accountData.forecast ? String(accountData.forecast).slice(0, 10) : '',
   }
@@ -353,24 +348,13 @@ export async function fetchServersWithDetails(
   concurrency = 10,
 ): Promise<UserApiServerDetail[]> {
   const list = await fetchServers(baseUrl, credentials)
-  const results: UserApiServerDetail[] = []
-
-  for (let i = 0; i < list.length; i += concurrency) {
-    const batch = list.slice(i, i + concurrency)
-    const details = await Promise.all(
-      batch.map(async (item) => {
-        try {
-          const detail = await fetchServerDetail(baseUrl, credentials, item.id)
-          return detail ?? item
-        } catch {
-          return item
-        }
-      }),
-    )
-    results.push(...details)
-  }
-
-  return results
+  return mapConcurrent(list, concurrency, async (item) => {
+    try {
+      return (await fetchServerDetail(baseUrl, credentials, item.id)) ?? item
+    } catch {
+      return item
+    }
+  })
 }
 
 export async function fetchDatacenters(
@@ -413,25 +397,32 @@ export async function fetchServerPlans(
   return Array.isArray(data) ? data : []
 }
 
-export async function fetchPlanCostIndex(
+export async function fetchPlanCatalog(
   baseUrl: string,
   credentials: string,
-): Promise<UserApiPlanCostIndex> {
-  const groups = await fetchAllServerGroups(baseUrl, credentials)
-  const index: UserApiPlanCostIndex = new Map()
-
-  for (const group of groups) {
+  currency: string,
+  includeInactive = true,
+  apiType?: string,
+  billingMode?: string | null,
+) {
+  const groups = await (includeInactive ? fetchAllServerGroups : fetchServerGroups)(baseUrl, credentials)
+  const batches = await mapConcurrent(groups, 4, async (group) => {
     const plans = await fetchServerPlans(baseUrl, credentials, group.id)
+    return { group, plans }
+  })
+  const index: UserApiPlanCostIndex = new Map()
+  const items: UserApiTariffItem[] = []
+  for (const { group, plans } of batches) {
     for (const plan of plans) {
       if (plan?.id == null) continue
-      const normalized = normalizePlanInIndex(plan, group.id)
-      const groupKey = String(plan['server-group'] ?? group.id)
-      index.set(planIndexKey(groupKey, plan.id), normalized)
+      const normalized = normalizePlanInIndex(plan, group.id, apiType, billingMode)
+      index.set(planIndexKey(plan['server-group'] ?? group.id, plan.id), normalized)
       index.set(String(plan.id), normalized)
+      if (group.active === false || plan.active === false || plan.enable === false) continue
+      items.push(mapPlanToTariffItem(normalized, String(group.id), group.name || '', currency))
     }
   }
-
-  return index
+  return { items, index }
 }
 
 export async function fetchTariffList(
@@ -439,19 +430,7 @@ export async function fetchTariffList(
   credentials: string,
   currency = 'RUB',
 ): Promise<UserApiTariffItem[]> {
-  const groups = await fetchServerGroups(baseUrl, credentials)
-  const items: UserApiTariffItem[] = []
-
-  for (const group of groups) {
-    const plans = await fetchServerPlans(baseUrl, credentials, group.id)
-    const groupKey = String(group.id)
-    for (const plan of plans) {
-      if (plan.active === false || plan.enable === false) continue
-      items.push(mapPlanToTariffItem(plan, groupKey, group.name || '', currency))
-    }
-  }
-
-  return items
+  return (await fetchPlanCatalog(baseUrl, credentials, currency, false)).items
 }
 
 export async function fetchOperations(
@@ -482,10 +461,10 @@ export async function testConnection(
   }
   try {
     const [balanceInfo, servers] = await Promise.all([
-      fetchBalance(baseUrl, credentials),
+      userApiRequest<UserApiBalanceInfo>(baseUrl, parseUserApiToken(credentials), '/account.balance'),
       fetchServers(baseUrl, credentials),
     ])
-    return { ok: true, vdsCount: servers.length, balance: balanceInfo.balance }
+    return { ok: true, vdsCount: servers.length, balance: parseProviderNumber(balanceInfo?.real) ?? undefined }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Ошибка подключения'
     return { ok: false, error: message }

@@ -7,9 +7,9 @@ import { Button } from '@cfdm/ui/components/button'
 import { cn } from '@cfdm/ui/lib/utils'
 import { Popover, PopoverContent, PopoverTrigger } from '@cfdm/ui/components/popover'
 
-import { api } from '@/lib/api-client'
+import { useSpaceId } from '@/lib/space'
+import { STALE_SYNC_HOURS } from '@/lib/inventory-health'
 import { dashboardStatsQueryOptions } from '@/queries/dashboard'
-import { snapshotQueryOptions } from '@/queries/snapshot'
 
 type Tone = 'er' | 'wn' | 'ok'
 
@@ -33,85 +33,22 @@ const TONE_TEXT: Record<Tone, string> = {
 }
 const TONE_BG: Record<Tone, string> = { er: 'bg-destructive', wn: 'bg-warning', ok: 'bg-success' }
 
-type SyncStatusRow = {
-  accountId?: string
-  status?: string | null
-  ok?: boolean
-}
-
-function isStaleSync(lastAt: string | null | undefined): boolean {
-  if (!lastAt) return true
-  const ts = new Date(lastAt).getTime()
-  if (Number.isNaN(ts)) return true
-  return Date.now() - ts > 24 * 60 * 60 * 1000
-}
-
-function isSyncFailureStatus(row: SyncStatusRow): boolean {
-  const status = String(row.status ?? '').toLowerCase()
-  return status === 'failed' || status === 'error' || row.ok === false
-}
-
-/** Последний синк на аккаунт (журнал desc по startedAt); старые fail после OK игнорируются. */
-function countCurrentSyncFailures(rows: SyncStatusRow[]): number {
-  const seen = new Set<string>()
-  let failed = 0
-  for (const row of rows) {
-    const accountId = row.accountId
-    if (!accountId || seen.has(accountId)) continue
-    seen.add(accountId)
-    if (isSyncFailureStatus(row)) failed += 1
-  }
-  return failed
-}
-
-type NotifyLogRow = {
-  status?: string | null
-  createdAt?: string | null
-}
-
-const NOTIFY_FAIL_WINDOW_MS = 24 * 60 * 60 * 1000
-
-export function countRecentFailedNotifications(
-  rows: NotifyLogRow[],
-  maxAgeMs = NOTIFY_FAIL_WINDOW_MS,
-  now = Date.now(),
-): number {
-  return rows.filter((n) => {
-    if (String(n.status ?? '').toLowerCase() !== 'failed') return false
-    const ts = new Date(n.createdAt ?? '').getTime()
-    if (Number.isNaN(ts)) return false
-    return now - ts <= maxAgeMs
-  }).length
-}
-
-/** Центр состояния в шапке — та же разметка, что «Внимание» в макете и EvoBGP. */
+/** Центр состояния в шапке. */
 export function SystemMonitorPopover() {
-  const statsQ = useQuery({ ...dashboardStatsQueryOptions(), refetchInterval: 30_000 })
-  const snapQ = useQuery({ ...snapshotQueryOptions(), refetchInterval: 30_000 })
-  const syncQ = useQuery({
-    queryKey: ['sync', 'status'],
-    queryFn: () => api.fetchSyncStatus() as Promise<SyncStatusRow[]>,
-    refetchInterval: 30_000,
-  })
-  const notifyQ = useQuery({
-    queryKey: ['notifications', 'log', 'monitor'],
-    queryFn: () => api.fetchNotificationLog(20),
-    refetchInterval: 30_000,
-  })
-
+  const { spaceId } = useSpaceId()
+  const statsQ = useQuery({ ...dashboardStatsQueryOptions(spaceId), refetchInterval: 30_000 })
   const stats = statsQ.data
-  const vps = snapQ.data?.vps ?? []
-  const monitored = vps.filter((v) => (v as { monitoringEnabled?: boolean }).monitoringEnabled).length
-  const downCount = vps.filter((v) => (v as { lastHealthStatus?: string }).lastHealthStatus === 'down').length
+  const monitored = stats?.monitoredVpsCount ?? 0
+  const downCount = stats?.downVpsCount ?? 0
   const issuesCount = stats?.issuesCount ?? 0
   const runwayDays = stats?.minRunwayDays
   const runwayLow = runwayDays != null && runwayDays < 14
   const lowBalance = (stats?.lowBalanceAccountCount ?? 0) > 0
-  const staleSync = (stats?.staleSyncAccountCount ?? 0) > 0 || isStaleSync(stats?.lastGlobalSyncAt)
-  const failedSyncCount = countCurrentSyncFailures(syncQ.data ?? [])
-  const failedNotifications = countRecentFailedNotifications(notifyQ.data ?? [])
-  const apiOk = Boolean(statsQ.data) || Boolean(snapQ.data)
-  const updatedAt = Math.max(statsQ.dataUpdatedAt, snapQ.dataUpdatedAt)
+  const staleSync = (stats?.staleSyncAccountCount ?? 0) > 0
+  const failedSyncCount = stats?.failedSyncAccountCount ?? 0
+  const failedNotifications = stats?.failedNotificationCount ?? 0
+  const apiOk = !statsQ.isError
+  const updatedAt = statsQ.dataUpdatedAt
 
   const checks: MonitorCheck[] = [
     {
@@ -124,7 +61,7 @@ export function SystemMonitorPopover() {
       text:
         failedSyncCount > 0
           ? `${failedSyncCount} акк. с ошибкой последнего синка`
-          : 'Нет успешного синка за 24 ч',
+          : `Нет успешного синка за ${STALE_SYNC_HOURS} ч`,
       to: '/sync-journal',
     },
     {

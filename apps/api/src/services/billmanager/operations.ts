@@ -3,10 +3,12 @@
  * All funcs / extract keys come from resolveBillmanagerProfile(baseUrl).
  */
 
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
 import { billmanagerRequest } from './client.js'
 import {
   elemToObject,
   extractList,
+  moneyCurrency,
   extractTariflist,
   parseDatacenterName,
   parseTariffDesc,
@@ -97,23 +99,14 @@ export async function fetchDashboardInfo(
       sfrom: 'ajax',
     },
   )
-  const elems =
-    extractList(data, 'dashboard') ||
-    (Array.isArray(data.elem) ? (data.elem as unknown[]) : [])
-  const item = elems.length > 0 ? elemToObject(elems[0] as never) : {}
-  const balanceStr = String(item.realbalance || item.balance || item.available || '0')
-  const amount = parseFloat(balanceStr.replace(/[^\d.,-]/g, '').replace(',', '.')) || 0
-  let currency = (balanceStr.match(/([A-Z]{3})\b/) || [])[1]
-  if (!currency) {
-    if (balanceStr.includes('€') || balanceStr.includes('EUR')) currency = 'EUR'
-    else if (balanceStr.includes('$') || balanceStr.includes('USD')) currency = 'USD'
-    else if (balanceStr.includes('₽') || balanceStr.includes('RUB')) currency = 'RUB'
-    else if (balanceStr.includes('£')) currency = 'GBP'
-    else currency = opts.fallbackCurrency || 'RUB'
-  }
+  const elems = extractList(data, 'dashboard')
+  const item = elemToObject(elems[0])
+  const balanceStr = item.realbalance || item.balance || item.available || ''
+  const amount = parseProviderNumber(balanceStr)
+  if (amount == null) throw new Error('BILLmanager не вернул числовой баланс')
   return {
     balance: amount,
-    currency: currency || opts.fallbackCurrency || 'RUB',
+    currency: moneyCurrency(balanceStr, opts.fallbackCurrency || 'RUB'),
     enoughmoneyto: item.enoughmoneyto || '',
     realbalance: item.realbalance || '',
   }

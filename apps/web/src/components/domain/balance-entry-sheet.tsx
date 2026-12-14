@@ -8,14 +8,14 @@ import { balanceLedgerSchema, type BalanceLedgerFormValues } from '@/lib/schemas
 import type { LedgerDirection, Provider, ProviderAccount } from '@/types/entities'
 import { accountSelectLabel, providerByIdMap } from '@/lib/billmanager'
 
-const TODAY = new Date().toISOString().slice(0, 10)
+import { localDateKey } from '@/lib/format'
 
 const EMPTY: BalanceLedgerFormValues = {
   providerAccountId: '',
   direction: 'credit',
   amount: 0,
   currency: 'RUB',
-  date: TODAY,
+  date: '',
   note: '',
 }
 
@@ -30,7 +30,7 @@ interface BalanceEntrySheetProps {
 }
 
 export function balanceEntryFormDefaults(fallbackAccountId = ''): BalanceLedgerFormValues {
-  return { ...EMPTY, providerAccountId: fallbackAccountId }
+  return { ...EMPTY, date: localDateKey(), providerAccountId: fallbackAccountId }
 }
 
 export function BalanceEntrySheet({

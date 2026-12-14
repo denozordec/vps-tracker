@@ -1,6 +1,7 @@
+import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   PlusIcon,
   Trash2Icon,
@@ -30,8 +31,8 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { BalanceEntrySheet, balanceEntryFormDefaults } from '@/components/domain/balance-entry-sheet'
 import type { BalanceLedgerFormValues } from '@/lib/schemas'
 import type { BalanceLedgerRow } from '@/types/entities'
-import { formatCurrency, convertCurrency, normalizeRatesPayload, toIsoCurrency } from '@/lib/format'
-import { providerByIdMap, accountSelectLabel } from '@/lib/billmanager'
+import { formatCurrency } from '@/lib/format'
+import { accountSelectLabel } from '@/lib/billmanager'
 
 export const Route = createFileRoute('/_auth/balance')({
   loader: ({ context: { queryClient } }) =>
@@ -43,8 +44,11 @@ function BalancePage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const { accounts, providerById, transactionCurrency, transactionValue } = useMemo(
+    () => transactionAmounts(snapshot, ratesData),
+    [snapshot, ratesData],
+  )
   const [open, setOpen] = useState(false)
   const [formDefaults, setFormDefaults] = useState<BalanceLedgerFormValues>(balanceEntryFormDefaults())
 
@@ -71,7 +75,6 @@ function BalancePage() {
     setOpen(true)
   }
 
-  const providerById = snapshot ? providerByIdMap(snapshot.providers) : new Map()
 
   const columns: DataGridColumn<BalanceLedgerRow>[] = [
     {
@@ -85,11 +88,11 @@ function BalancePage() {
       header: 'Аккаунт',
       icon: UserRoundIcon,
       sortValue: (r) => {
-        const acc = snapshot?.providerAccounts.find((a) => a.id === r.providerAccountId)
+        const acc = accounts.get(r.providerAccountId)
         return acc ? accountSelectLabel(acc, providerById) : ''
       },
       cell: (r) => {
-        const acc = snapshot?.providerAccounts.find((a) => a.id === r.providerAccountId)
+        const acc = accounts.get(r.providerAccountId)
         if (!acc) return '—'
         const providerName = providerById.get(acc.providerId)?.name ?? '—'
         return dataGridCellStack(acc.name, providerName)
@@ -116,11 +119,11 @@ function BalancePage() {
       icon: CoinsIcon,
       headerClassName: 'text-right',
       className: 'text-right',
-      sortValue: (r) => Number(r.amount),
+      sortValue: transactionValue,
       cell: (r) => (
         <span className={`tabular-nums font-medium ${r.direction === 'credit' ? '' : 'text-destructive'}`}>
           {r.direction === 'credit' ? '+' : '−'}
-          {formatCurrency(Number(r.amount), r.currency ?? 'RUB')}
+          {formatCurrency(Number(r.amount), transactionCurrency(r))}
         </span>
       ),
     },
@@ -151,22 +154,14 @@ function BalancePage() {
     },
   ]
 
-  const rows = [...(snapshot?.balanceLedger ?? [])].sort((a, b) => b.date.localeCompare(a.date))
+  const rows = snapshot?.balanceLedger ?? []
   const baseCurrency = (snapshot?.settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-  const totalCredit = rows
-    .filter((r) => r.direction === 'credit')
-    .reduce(
-      (acc, r) =>
-        acc + convertCurrency(Number(r.amount), toIsoCurrency(r.currency), baseCurrency, ratesData),
-      0,
-    )
-  const totalDebit = rows
-    .filter((r) => r.direction === 'debit')
-    .reduce(
-      (acc, r) =>
-        acc + convertCurrency(Number(r.amount), toIsoCurrency(r.currency), baseCurrency, ratesData),
-      0,
-    )
+  let totalCredit = 0
+  let totalDebit = 0
+  for (const row of rows) {
+    if (row.direction === 'credit') totalCredit += transactionValue(row)
+    if (row.direction === 'debit') totalDebit += transactionValue(row)
+  }
 
   return (
     <CrudListPage

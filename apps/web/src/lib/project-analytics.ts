@@ -7,7 +7,9 @@ import type {
   Settings,
   Vps,
 } from '@/types/entities'
-import { convertVpsMonthlyBurnToBase, monthKey } from '@/lib/format'
+import { calendarDate } from '@/lib/paid-until'
+import { roundMoney } from '@cfdm/shared/utils/billing'
+import { convertVpsMonthlyBurnToBase } from '@/lib/format'
 import { providerByIdMap } from '@/lib/billmanager'
 
 export const NO_PROJECT_KEY = '__none__'
@@ -38,13 +40,15 @@ export function vpsBelongsToProject(
   vps: Pick<Vps, 'project' | 'projectId'>,
   project: Pick<ServerProject, 'id' | 'name'>,
 ): boolean {
-  if (vps.projectId && vps.projectId === project.id) return true
+  if (vps.projectId) return vps.projectId === project.id
   const name = (vps.project ?? '').trim()
   return name !== '' && name.toLowerCase() === project.name.toLowerCase()
 }
 
-export function vpsHasNoProject(vps: Pick<Vps, 'project' | 'projectId'>): boolean {
-  return !(vps.projectId ?? '').trim() && !(vps.project ?? '').trim()
+function projectLookup(projects: ServerProject[]) {
+  const ids = new Map(projects.map((p) => [p.id, p]))
+  const names = new Map(projects.map((p) => [p.name.trim().toLowerCase(), p]))
+  return (v: Vps) => v.projectId ? ids.get(v.projectId) : names.get(v.project?.trim().toLowerCase() ?? '')
 }
 
 export function resolveProjectFilterKeys(
@@ -96,13 +100,11 @@ export function filterVpsByProjectKeys(
 ): Vps[] {
   if (!keys.length) return vpsList
   const { projectIds, includeNoProject } = resolveProjectFilterKeys(keys, projects)
-  const selected = projectIds
-    .map((id) => projects.find((p) => p.id === id))
-    .filter((p): p is ServerProject => Boolean(p))
-
+  const selected = new Set(projectIds)
+  const project = projectLookup(projects)
   return vpsList.filter((v) => {
-    if (includeNoProject && vpsHasNoProject(v)) return true
-    return selected.some((p) => vpsBelongsToProject(v, p))
+    const matched = project(v)
+    return matched ? selected.has(matched.id) : includeNoProject
   })
 }
 
@@ -122,15 +124,14 @@ export function filterPaymentsByProjectKeys(
 export function filterPaymentsByPeriod(
   payments: Payment[],
   period: ReportsPeriod,
+  now = new Date(),
 ): Payment[] {
   if (period === 'all') return payments
   const months = period === '3m' ? 3 : period === '6m' ? 6 : 12
-  const cutoff = new Date()
-  cutoff.setMonth(cutoff.getMonth() - months)
-  cutoff.setHours(0, 0, 0, 0)
+  const cutoff = new Date(now.getFullYear(), now.getMonth() - months + 1, 1)
   return payments.filter((p) => {
-    const date = new Date(p.date)
-    return !Number.isNaN(date.getTime()) && date >= cutoff
+    const date = calendarDate(p.date)
+    return date != null && date >= cutoff && date <= now
   })
 }
 
@@ -162,22 +163,23 @@ export function buildProjectRows(
   ctx: ProjectAnalyticsContext,
 ): ProjectRow[] {
   const projects = (snapshot.serverProjects ?? []) as ServerProject[]
-  return projects.map((project) => {
-    const projectVps = snapshot.vps.filter((v) => vpsBelongsToProject(v, project))
-    const active = projectVps.filter((v) => v.status === 'active')
-    const resources = sumVpsResources(active)
-    return {
-      id: project.id,
-      name: project.name,
-      color: project.color,
-      notes: project.notes,
-      createdAt: project.createdAt,
-      vpsTotal: projectVps.length,
-      vpsActive: active.length,
-      monthlyBurn: sumVpsMonthlyBurn(active, ctx),
-      ...resources,
-    }
-  })
+  const resolve = projectLookup(projects)
+  const providers = providerByIdMap(ctx.providers)
+  const rows = new Map(projects.map((p) => [p.id, {
+    ...p, vpsTotal: 0, vpsActive: 0, vcpu: 0, ramGb: 0, diskGb: 0, monthlyBurn: 0,
+  }]))
+  for (const v of snapshot.vps) {
+    const row = rows.get(resolve(v)?.id ?? '')
+    if (!row) continue
+    row.vpsTotal++
+    if (v.status !== 'active') continue
+    row.vpsActive++
+    row.vcpu += Number(v.vcpu || 0)
+    row.ramGb += Number(v.ramGb || 0)
+    row.diskGb += Number(v.diskGb || 0)
+    row.monthlyBurn += convertVpsMonthlyBurnToBase(v, providers.get(v.providerId), ctx.settings, ctx.ratesData)
+  }
+  return [...rows.values()]
 }
 
 export function projectVpsList(snapshot: DataSnapshot, projectId: string): Vps[] {
@@ -201,6 +203,7 @@ export function aggregateBurnByProject(
   limit = 10,
 ): { key: string; name: string; expense: number; color?: string | null }[] {
   const providerById = providerByIdMap(ctx.providers)
+  const resolve = projectLookup(projects)
   const byKey = new Map<string, { name: string; expense: number; color?: string | null }>()
 
   for (const v of vpsList) {
@@ -213,7 +216,7 @@ export function aggregateBurnByProject(
     )
     if (burn <= 0) continue
 
-    const matched = projects.find((p) => vpsBelongsToProject(v, p))
+    const matched = resolve(v)
     const key = matched?.id ?? NO_PROJECT_KEY
     const name = matched?.name ?? 'Без проекта'
     const color = matched?.color
@@ -223,9 +226,9 @@ export function aggregateBurnByProject(
   }
 
   return Array.from(byKey.entries())
-    .map(([key, row]) => ({ key, ...row, expense: Math.round(row.expense) }))
-    .filter((row) => row.expense > 0)
-    .sort((a, b) => b.expense - a.expense)
+    .map(([key, row]) => ({ key, ...row, expense: roundMoney(row.expense) }))
+    .filter((row) => row.expense > 0 || !Number.isFinite(row.expense))
+    .sort((a, b) => Number(Number.isNaN(b.expense)) - Number(Number.isNaN(a.expense)) || b.expense - a.expense)
     .slice(0, limit)
 }
 
@@ -243,7 +246,8 @@ export function paymentsForVpsIds(payments: Payment[], vpsIds: Set<string>): Pay
 
 export function projectsOverview(snapshot: DataSnapshot, ctx: ProjectAnalyticsContext) {
   const projects = (snapshot.serverProjects ?? []) as ServerProject[]
-  const assigned = snapshot.vps.filter((v) => !vpsHasNoProject(v))
+  const resolve = projectLookup(projects)
+  const assigned = snapshot.vps.filter((v) => resolve(v))
   const unassigned = snapshot.vps.length - assigned.length
   const activeInProjects = assigned.filter((v) => v.status === 'active')
   return {
@@ -270,24 +274,4 @@ export function periodLabel(period: ReportsPeriod): string {
     default:
       return 'Всё время'
   }
-}
-
-export function paymentsInTrendWindow(payments: Payment[], period: ReportsPeriod): Payment[] {
-  const filtered = filterPaymentsByPeriod(payments, period)
-  if (period === 'all') {
-    const byMonth = new Map<string, number>()
-    for (const p of filtered) {
-      const key = monthKey(p.date)
-      if (key) byMonth.set(key, (byMonth.get(key) ?? 0) + 1)
-    }
-    const months = Array.from(byMonth.keys()).sort()
-    const last12 = months.slice(-12)
-    if (!last12.length) return filtered
-    const minMonth = last12[0]!
-    return filtered.filter((p) => {
-      const key = monthKey(p.date)
-      return key >= minMonth
-    })
-  }
-  return filtered
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapConcurrent } from './sync.js'
+import { mapConcurrent } from '../map-concurrent.js'
 
 describe('mapConcurrent', () => {
   it('keeps order and caps parallelism', async () => {

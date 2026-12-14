@@ -4,6 +4,11 @@ import { parseVeespBalanceResponse, parseVeespCollection } from './operations.js
 import type { VeespIpItem, VeespVmListItem } from './operations.js'
 
 describe('parseVeespBalanceResponse', () => {
+  it('сохраняет нулевой кредит и дробные суммы', () => {
+    expect(parseVeespBalanceResponse({ acc_credit: '0,00', balance: '100' }).balance).toBe(0)
+    expect(parseVeespBalanceResponse({ acc_credit: '15,45' }).balance).toBe(15.45)
+  })
+
   it('uses acc_credit as available prepaid balance', () => {
     const result = parseVeespBalanceResponse({
       success: true,

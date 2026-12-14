@@ -1,3 +1,4 @@
+import { coveredDays } from '@cfdm/shared/utils/paid-until'
 import { parseDatacenterName } from '../parsers.js'
 import type { MappedVps } from '../mappers.js'
 import type {
@@ -24,18 +25,6 @@ export function isFirstbyteDailyBilling(item: Record<string, string>): boolean {
   return /ежедневн/i.test(expire)
 }
 
-/** Parse «129.00 RUB / Месяц» or item_cost → monthly amount. */
-export function parseFirstbyteMonthlyCost(item: Record<string, string>): number {
-  const fromCost = parseFloat(
-    String(item.cost || '')
-      .replace(/[^\d.,-]/g, '')
-      .replace(',', '.'),
-  )
-  if (Number.isFinite(fromCost) && fromCost > 0) return fromCost
-  const fromItem = parseFloat(String(item.item_cost || '').replace(',', '.'))
-  return Number.isFinite(fromItem) && fromItem > 0 ? fromItem : 0
-}
-
 export function monthlyToDailyRate(monthly: number): number {
   if (!monthly || monthly <= 0) return 0
   return Math.round((monthly / FIRSTBYTE_DAYS_PER_MONTH) * 10000) / 10000
@@ -56,25 +45,16 @@ export function applyFirstbyteSharedDailyPaidUntil(
   balance: number | null | undefined,
   asOf: Date = new Date(),
 ): MappedVps[] {
-  const dailyOnes = list.filter((v) => v.tariffType === 'daily')
+  const dailyOnes = list.filter((v) => v.tariffType === 'daily' && v.status === 'active')
   if (dailyOnes.length === 0) return list
 
-  const totalDaily = dailyOnes.reduce((sum, v) => sum + (Number(v.dailyRate) || 0), 0)
-  const bal = typeof balance === 'number' && Number.isFinite(balance) ? balance : 0
-
-  let paidUntil = ''
-  if (totalDaily > 0 && bal > 0) {
-    const daysLeft = Math.floor(bal / totalDaily)
-    paidUntil = addDaysIso(asOf, daysLeft)
-  } else if (totalDaily > 0) {
-    // Нет средств — считаем оплаченным до сегодня (0 полных дней)
-    paidUntil = addDaysIso(asOf, 0)
-  }
-
-  if (!paidUntil) return list
+  if (dailyOnes.some((v) => !(Number(v.dailyRate) > 0) || v.currency !== dailyOnes[0]!.currency)) return list
+  const totalDaily = dailyOnes.reduce((sum, v) => sum + Number(v.dailyRate), 0)
+  if (balance == null || !Number.isFinite(balance) || totalDaily <= 0) return list
+  const paidUntil = addDaysIso(asOf, coveredDays(balance, totalDaily))
 
   return list.map((v) =>
-    v.tariffType === 'daily' ? { ...v, paidUntil } : v,
+    v.tariffType === 'daily' && v.status === 'active' ? { ...v, paidUntil } : v,
   )
 }
 
@@ -113,8 +93,8 @@ export function enrichFirstbyteVds(
 ): MappedVps {
   const dcRaw = (item.datacentername || item.datacenter || mapped.datacenter || '').trim()
   const { country, location } = parseDatacenterName(dcRaw)
-  const daily = isFirstbyteDailyBilling(item)
-  const monthly = parseFirstbyteMonthlyCost(item) || mapped.monthlyRate || 0
+  const daily = mapped.tariffType === 'daily' || isFirstbyteDailyBilling(item)
+  const monthly = mapped.monthlyRate || 0
   const hints = inferFirstbyteHardwareHints(item)
 
   if (daily) {

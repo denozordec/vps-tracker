@@ -1,3 +1,4 @@
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
 /**
  * Veesp client area API operations
  */
@@ -153,9 +154,7 @@ function clientFor(baseUrl: string, credentials: string): VeespClient {
 }
 
 function parseAmount(raw: string | number | undefined | null): number {
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0
-  const n = Number.parseFloat(String(raw ?? '').replace(/[^\d.-]/g, ''))
-  return Number.isFinite(n) ? n : 0
+  return parseProviderNumber(raw) ?? 0
 }
 
 /**
@@ -167,16 +166,11 @@ export function parseVeespBalanceResponse(
   json: Record<string, unknown>,
   fallbackCurrency = 'EUR',
 ): VeespBalanceResult {
-  const details =
-    (json.details as Record<string, unknown> | undefined) ??
-    (json.balance as Record<string, unknown> | undefined) ??
-    json
+  const nested = json.details ?? json.balance
+  const details = nested && typeof nested === 'object' ? nested as Record<string, unknown> : json
   const currency = String(details.currency ?? fallbackCurrency).trim() || fallbackCurrency
-  const credit = parseAmount(details.acc_credit as string | number | undefined)
-  const direct = parseAmount(
-    (details.credit ?? details.balance) as string | number | undefined,
-  )
-  const balance = credit || direct
+  const balance = parseProviderNumber(details.acc_credit) ?? parseProviderNumber(details.credit ?? details.balance)
+  if (balance == null) throw new Error('Veesp не вернул числовой баланс')
   return { balance, currency, enoughmoneyto: '' }
 }
 

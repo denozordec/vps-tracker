@@ -2,7 +2,8 @@
  * BILLmanager API response → vps-tracker model mappers
  */
 
-import { parsePricelist } from './parsers.js'
+import { parseProviderNumber } from '@cfdm/shared/utils/currency'
+import { moneyCurrency, parsePricelist } from './parsers.js'
 
 const VDS_STATUS_MAP: Record<number, string> = {
   1: 'active',
@@ -65,15 +66,15 @@ export function mapVdsToVps(
 ): MappedVps {
   const status =
     VDS_STATUS_MAP[Number(item.item_status_orig ?? item.item_status)] ?? 'active'
-  const costStr = String(item.cost || '').replace(/[^\d.-]/g, '')
-  const cost = parseFloat(costStr) || parseFloat(item.item_cost) || 0
+  const cost = parseProviderNumber(item.cost) ?? parseProviderNumber(item.item_cost)
+  const daily = /\/\s*(?:день|сутки|day\b)/i.test(item.cost || '')
   const createdate = item.createdate || ''
   const expiredate = item.real_expiredate || item.expiredate || ''
   const ip = (item.ip || '').trim()
   const domain = (item.domain || '').trim()
   const datacenter = (item.datacentername || item.datacenter || '').trim()
   const ostempl = (item.ostempl || '').trim()
-  const currency = (item.currency_str || 'RUB').toString().trim() || 'RUB'
+  const currency = moneyCurrency(item.currency_str || '', moneyCurrency(item.cost || '', item.fallbackCurrency || 'RUB'))
 
   const pricelist = item.pricelist || item.tariff || item.plan || ''
   const parsed = parsePricelist(pricelist)
@@ -104,10 +105,10 @@ export function mapVdsToVps(
     monitoringEnabled: false,
     backupEnabled: false,
     status,
-    tariffType: 'monthly',
-    currency: currency || 'RUB',
-    dailyRate: null,
-    monthlyRate: cost || null,
+    tariffType: daily ? 'daily' : 'monthly',
+    currency,
+    dailyRate: daily ? cost : null,
+    monthlyRate: daily ? null : cost,
     createdAt: createdate ? createdate.slice(0, 10) : new Date().toISOString().slice(0, 10),
     paidUntil: expiredate ? expiredate.slice(0, 10) : '',
     notes: `bm-${item.id}`,
@@ -119,7 +120,8 @@ export function mapPaymentToPayment(
   providerAccountId: string,
 ): MappedPayment | null {
   const rawAmount = item.subaccountamount_iso || item.paymethodamount_iso || '0'
-  const amount = parseFloat(String(rawAmount).replace(/[^\d.-]/g, '')) || 0
+  const amount = parseProviderNumber(rawAmount)
+  if (amount == null || amount <= 0 || !item.id) return null
   const createDate = item.create_date || item.createdate || ''
   const dateStr = createDate ? String(createDate).slice(0, 10) : new Date().toISOString().slice(0, 10)
   const statusNum = Number(item.status_orig ?? item.real_status ?? item.status)
@@ -129,9 +131,7 @@ export function mapPaymentToPayment(
     type: 'provider_balance_topup',
     date: dateStr,
     amount,
-    currency:
-      (String(item.subaccountamount_iso || item.paymethodamount_iso || '').match(/([A-Z]{3})\b/) || [])[1] ||
-      'USD',
+    currency: moneyCurrency(rawAmount, item.fallbackCurrency || 'RUB'),
     providerAccountId,
     vpsId: null,
     note: `BILLmanager #${item.number || item.id}`,

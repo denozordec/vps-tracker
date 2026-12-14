@@ -65,9 +65,10 @@ function ResourcesPage() {
           { vcpu: 0, ram: 0, disk: 0 },
         )
 
+        const providers = new Map(snap.providers.map((p) => [p.id, p]))
         const byProvider = new Map<string, { name: string; vcpu: number; ram: number; disk: number }>()
         for (const v of active) {
-          const provider = snap.providers.find((p) => p.id === v.providerId)
+          const provider = providers.get(v.providerId)
           const name = provider?.name ?? '—'
           const key = provider?.id ?? 'unknown'
           const entry = byProvider.get(key) ?? { name, vcpu: 0, ram: 0, disk: 0 }

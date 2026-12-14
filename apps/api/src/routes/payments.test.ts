@@ -40,6 +40,28 @@ describe('payments / balance-ledger without VPS', () => {
     expect(res.statusCode).toBe(201)
   })
 
+  it('принимает ручную запись из формы и сохраняет направление при редактировании', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/balance-ledger',
+      payload: { date: '2026-01-02', direction: 'debit', amount: '12.45', currency: 'RUB' },
+    })
+    expect(res.statusCode).toBe(201)
+    expect(res.json()).toMatchObject({ type: 'manual', direction: 'debit', amount: 12.45 })
+    const update = await app.inject({
+      method: 'PUT', url: `/api/balance-ledger/${res.json().id}`, payload: { note: 'test' },
+    })
+    expect(update.json()).toMatchObject({ direction: 'debit', amount: 12.45 })
+  })
+
+  it.each(['/api/balance-ledger', '/api/payments'])('не записывает некорректные суммы и даты %s', async (url) => {
+    for (const patch of [{ amount: -1 }, { amount: null }, { date: '2026-02-31' }, { date: '1' }]) {
+      const res = await app.inject({
+        method: 'POST', url, payload: { type: 'topup', date: '2026-01-01', amount: 10, ...patch },
+      })
+      expect(res.statusCode).toBe(400)
+    }
+  })
+
   it('POST /api/vps without provider does not hit FK', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/vps', payload: { ip: '10.0.0.1' } })
     expect(res.statusCode).toBeLessThan(300)

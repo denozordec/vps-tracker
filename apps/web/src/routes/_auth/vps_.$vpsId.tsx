@@ -33,7 +33,6 @@ import {
   effectiveVpsTariffCurrency,
   formatCurrency,
   formatInProviderCurrency,
-  normalizeRatesPayload,
   tariffTypeLabel,
   vpsStatusLabel,
   paymentTypeLabel,
@@ -92,8 +91,7 @@ function VpsDetailPage() {
   const { vpsId } = Route.useParams()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
 
   const vps = snapshot?.vps.find((v) => v.id === vpsId)
   usePageCrumb(vps ? vps.ip || vps.dns || 'VPS' : null)

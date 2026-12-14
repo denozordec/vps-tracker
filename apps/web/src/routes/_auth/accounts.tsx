@@ -37,16 +37,8 @@ import type { ProviderAccount } from '@/types/entities'
 import { providerByIdMap, accountBillmanagerUiReady, billmanagerSyncableAccounts } from '@/lib/billmanager'
 import { billingModeLabel, formatCurrency, formatRelativeTime } from '@/lib/format'
 import {
-  getBalanceMismatchAccountIds,
-  getStaleSyncAccountIds,
-  lastOkSyncFinishedAt,
-} from '@/lib/inventory-health'
-import {
   ACCOUNT_HEALTH_LABELS,
-  buildAtRiskAccounts,
-  countAccountsWithIssues,
-  countLowBalanceAccounts,
-  getAccountHealthFlags,
+  accountHealthFlags,
   type AccountHealthFlag,
 } from '@/lib/account-health'
 import {
@@ -181,11 +173,7 @@ function AccountsPage() {
     : 0
 
   const healthCtx = useMemo(
-    () => ({
-      providers: snapshot?.providers ?? [],
-      syncLog: snapshot?.syncLog ?? [],
-      balanceLedger: snapshot?.balanceLedger ?? [],
-    }),
+    () => accountHealthFlags(snapshot?.providerAccounts ?? [], snapshot?.providers ?? [], snapshot?.syncLog ?? [], snapshot?.balanceLedger ?? []),
     [snapshot],
   )
 
@@ -200,28 +188,18 @@ function AccountsPage() {
 
   const filteredAccounts = useMemo(() => {
     const accounts = snapshot?.providerAccounts ?? []
-    let result = accounts
-    if (health && snapshot) {
-      if (health === 'stale-sync') {
-        const ids = new Set(
-          getStaleSyncAccountIds(snapshot.providerAccounts, snapshot.providers, snapshot.syncLog ?? []),
-        )
-        result = accounts.filter((a) => ids.has(a.id))
-      } else if (health === 'balance-mismatch') {
-        const ids = new Set(getBalanceMismatchAccountIds(snapshot.providerAccounts, snapshot.balanceLedger))
-        result = accounts.filter((a) => ids.has(a.id))
-      } else if (health === 'low-balance') {
-        result = accounts.filter((a) => getAccountHealthFlags(a, healthCtx).includes('low-balance'))
-      }
-    }
+    const result = health === 'stale-sync' || health === 'balance-mismatch' || health === 'low-balance'
+      ? accounts.filter((a) => healthCtx.get(a.id)?.includes(health))
+      : accounts
     return applyAccountFilters(result, filters, snapshot?.providers ?? [], healthCtx)
   }, [snapshot, health, filters, healthCtx])
 
   const summaryCards = useMemo(() => {
     if (!snapshot) return []
     const accounts = snapshot.providerAccounts
-    const atRisk = buildAtRiskAccounts(accounts, snapshot.providers, snapshot.syncLog ?? [])
-    const lowBalanceCount = countLowBalanceAccounts(accounts, healthCtx)
+    const flags = [...healthCtx.values()]
+    const issuesCount = flags.filter((f) => f.length > 0).length
+    const lowBalanceCount = flags.filter((f) => f.includes('low-balance')).length
     const defaultFilters = buildDefaultAccountFilters()
     return [
       {
@@ -245,10 +223,10 @@ function AccountsPage() {
       {
         id: 'issues',
         label: 'С проблемами',
-        value: countAccountsWithIssues(accounts, healthCtx),
+        value: issuesCount,
         icon: <ActivityIcon className="size-4" />,
         iconClassName: 'text-warning',
-        variant: atRisk.length ? ('warning' as const) : ('default' as const),
+        variant: issuesCount ? ('warning' as const) : ('default' as const),
         active: matchesAccountFilterPreset(filters, { issuesOnly: true }),
         onClick: () => setFilters({ ...defaultFilters, issuesOnly: true }),
       },
@@ -292,7 +270,7 @@ function AccountsPage() {
       icon: ActivityIcon,
       sortable: false,
       cell: (a) => {
-        const flags = getAccountHealthFlags(a, healthCtx)
+        const flags = healthCtx.get(a.id) ?? []
         if (!flags.length) {
           return <Badge variant="success-light" size="sm" radius="full">OK</Badge>
         }
@@ -339,11 +317,8 @@ function AccountsPage() {
       key: 'sync',
       header: 'Последний синк',
       icon: ClockIcon,
-      sortValue: (a) => lastOkSyncFinishedAt(a.id, snapshot?.syncLog ?? []) ?? 0,
-      cell: (a) => {
-        const t = lastOkSyncFinishedAt(a.id, snapshot?.syncLog ?? [])
-        return <span className="text-muted-foreground">{formatRelativeTime(t)}</span>
-      },
+      sortValue: (a) => a.lastOkSyncAt ? Date.parse(a.lastOkSyncAt) : 0,
+      cell: (a) => <span className="text-muted-foreground">{formatRelativeTime(a.lastOkSyncAt)}</span>,
     },
     {
       key: 'balance',
@@ -354,11 +329,12 @@ function AccountsPage() {
       sortValue: (a) => accountBalanceApi(a) ?? 0,
       cell: (a) => {
         const provider = providerById.get(a.providerId)
-        if (!accountBillmanagerUiReady(a, provider)) return <span className="text-muted-foreground">—</span>
+        const balance = accountBalanceApi(a)
+        if (balance == null) return <span className="text-muted-foreground">—</span>
         const cur = effectiveAccountBalanceCurrency(a, provider)
         const ext = a as ProviderAccount & { enoughmoneyto?: string }
         return dataGridCellStack(
-          formatCurrency(accountBalanceApi(a) ?? 0, cur),
+          formatCurrency(balance, cur),
           ext.enoughmoneyto ? `до ${ext.enoughmoneyto}` : undefined,
         )
       },

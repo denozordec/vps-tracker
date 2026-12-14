@@ -1,6 +1,23 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { inferPlanPeriod, normalizePlanPeriod } from './operations.js'
+import { fetchPlanCatalog, inferPlanPeriod, normalizePlanPeriod } from './operations.js'
+import { userApiRequest } from './client.js'
+
+vi.mock('./client.js', () => ({ userApiRequest: vi.fn() }))
+
+it('читает группы и планы однократно, сохраняя ставки недоступных к заказу VPS', async () => {
+  const request = vi.mocked(userApiRequest)
+  request.mockResolvedValueOnce([{ id: 1, name: 'Group' }, { id: 2, name: 'Old', active: false }])
+    .mockResolvedValueOnce([{ id: 7, name: 'Plan', cost: '1,55', period: 'day' }])
+    .mockResolvedValueOnce([{ id: 7, name: 'Old plan', cost: 5 }])
+  const { items, index } = await fetchPlanCatalog('https://api.test/v1', 'test', 'USD', true, 'macloud')
+  expect(request).toHaveBeenCalledTimes(3)
+  expect(items).toHaveLength(1)
+  expect(items[0]?.price).toContain('1.55')
+  expect(index.get('1:7')?.period).toBe('day')
+  expect(index.get('2:7')?.period).toBe('month')
+  expect(index.get('2:7')?.name).toBe('Old plan')
+})
 
 describe('normalizePlanPeriod', () => {
   it('detects day and month from period and period_name', () => {

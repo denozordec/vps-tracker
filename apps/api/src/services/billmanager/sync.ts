@@ -1,9 +1,11 @@
+import { mapConcurrent } from '../map-concurrent.js'
 /**
  * Sync BILLmanager data into vps-tracker DB (Drizzle / @cfdm/db)
  */
 
 import { eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, getSqlite, schema } from '@cfdm/db'
+import { paymentsRepository } from '@cfdm/db/repositories/payments'
 import { findSyncedVps } from '../providers/find-synced-vps.js'
 
 import type { BillmanagerSyncAccount } from './context.js'
@@ -91,23 +93,6 @@ async function mapVdsWithSpecs(
 /** vds.edit lookups are one HTTP call per VPS — run a few at once, not all (hoster rate limits). */
 const VDS_SPECS_CONCURRENCY = 4
 
-export async function mapConcurrent<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const out: R[] = new Array(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++
-      out[i] = await fn(items[i]!)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return out
-}
-
 export async function syncFromBillmanager(
   account: BillmanagerSyncAccount,
   opts: SyncFromBillmanagerOptions = {},
@@ -152,6 +137,7 @@ export async function syncFromBillmanager(
         )
       : { tariffItems: [] as TariffItem[], slist: {} as Record<string, unknown> },
   ])
+  const currency = syncFallbackCurrency(account, { balanceCurrency: dashboardInfo?.currency })
   const { tariffItems = [], slist = {} } = tariffResult || {}
 
   let vpsCount = 0
@@ -159,7 +145,7 @@ export async function syncFromBillmanager(
 
   if (fetchVpsPayments) {
     const mappedRaw = await mapConcurrent(vdsItems, VDS_SPECS_CONCURRENCY, (item) =>
-      mapVdsWithSpecs(profile, item, providerId, accountId, tariffItems, apiBaseUrl, authinfo),
+      mapVdsWithSpecs(profile, { ...item, fallbackCurrency: currency }, providerId, accountId, tariffItems, apiBaseUrl, authinfo),
     )
     const mappedList = profile.map.enrichVdsBatch
       ? profile.map.enrichVdsBatch(mappedRaw, {
@@ -316,38 +302,11 @@ export async function syncFromBillmanager(
 
   let paymentsCount = 0
   if (fetchVpsPayments) {
-    const existingPaymentRows = db
-      .select({ note: schema.payments.note })
-      .from(schema.payments)
-      .where(eq(schema.payments.providerAccountId, accountId))
-      .all()
-    const existingPayments = new Set(
-      existingPaymentRows.map((r) => r.note).filter((n): n is string => Boolean(n)),
+    paymentsCount = paymentsRepository.addSynced(
+      'bm',
+      paymentItems.map((item) => mapPaymentWithProfile(profile, { ...item, fallbackCurrency: currency }, accountId)),
     )
-
-    for (const item of paymentItems) {
-      const payment = mapPaymentWithProfile(profile, item, accountId)
-      if (!payment || payment.amount <= 0) continue
-      const note = payment.note
-      if (existingPayments.has(note)) continue
-      const payId = `pay-bm-${accountId}-${payment.externalId}`
-      db.insert(schema.payments)
-        .values({
-          spaceId: getCurrentSpaceId(),
-          id: payId,
-          type: payment.type,
-          date: payment.date,
-          amount: payment.amount,
-          currency: payment.currency,
-          providerAccountId: payment.providerAccountId,
-          vpsId: payment.vpsId,
-          note,
-        })
-        .run()
-      existingPayments.add(note)
-      paymentsCount++
-      syncSummary.paymentsAdded += 1
-    }
+    syncSummary.paymentsAdded = paymentsCount
   }
 
   if (fetchVpsPayments && dashboardInfo) {

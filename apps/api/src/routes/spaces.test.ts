@@ -17,6 +17,30 @@ describe('spaces API', () => {
     closeDb()
   })
 
+  it('перепроверяет снимок при записи, смене пространства и открытии другой базы', async () => {
+    const app = await buildApp()
+    const url = '/api/data'
+    const personal = spacesRepository.create({ name: 'X', slug: 'x', kind: 'personal', ownerUserId: 'u' })
+    const first = await app.inject({ url })
+    expect(first.headers.etag).toBeTruthy()
+    expect(first.headers['cache-control']).toMatch(/private.*no-cache/)
+    expect(first.headers.vary).toMatch(/X-Space-Id/i)
+    const headers = { 'if-none-match': String(first.headers.etag) }
+    const same = await app.inject({ url, headers })
+    expect(same.statusCode).toBe(304)
+    expect(same.body).toBe('')
+    const other = await app.inject({ url, headers: { ...headers, 'x-space-id': personal.id } })
+    expect(other.statusCode).toBe(200)
+    expect(other.json().providers).toEqual([])
+    seedTestProvider('prov-2')
+    const changed = await app.inject({ url, headers })
+    expect(changed.statusCode).toBe(200)
+    expect(changed.json().providers).toHaveLength(2)
+    resetTestDb()
+    expect((await app.inject({ url, headers })).statusCode).toBe(200)
+    await app.close()
+  })
+
   it('lists spaces and creates personal space', async () => {
     const app = await buildApp()
     const res = await app.inject({ method: 'GET', url: '/api/spaces' })

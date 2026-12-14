@@ -29,7 +29,7 @@ import { Badge } from '@/components/reui/badge'
 import { ProjectColorDot } from '@/components/project-color-dot'
 import { ProjectEditSheet, projectFormDefaults } from '@/components/domain/project-edit-sheet'
 import type { ProjectFormValues } from '@/lib/schemas'
-import { formatCurrency, normalizeRatesPayload } from '@/lib/format'
+import { formatCurrency } from '@/lib/format'
 import {
   buildProjectRows,
   projectsOverview,
@@ -47,8 +47,7 @@ function ProjectsPage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const { data: rawRates } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const ratesData = normalizeRatesPayload(rawRates) ?? rawRates ?? null
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
   const [open, setOpen] = useState(false)
   const [filters, setFilters] = useState<ProjectFiltersState>(buildDefaultProjectFilters())
   const [formDefaults, setFormDefaults] = useState<ProjectFormValues>(projectFormDefaults())

@@ -24,6 +24,11 @@ const server: UserApiServerDetail = {
 }
 
 describe('mapServerToVps', () => {
+  it('сохраняет дробную ставку до расчёта месячной стоимости', () => {
+    const plans = new Map([['1', { id: 1, name: 'test', cost: 0.135, period: 'day' }]])
+    expect(mapServerToVps(server, 'vdsina', 'p', 'a', plans)).toMatchObject({ dailyRate: 0.135, monthlyRate: 4.05 })
+  })
+
   it('maps macloud server with apiType prefix in notes', () => {
     const planIndex = new Map([
       [

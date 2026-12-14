@@ -29,6 +29,22 @@ describe('rates-proxy', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('coalesces dashboard and proxy requests and converts nominal rates', async () => {
+    settingsRepository.upsertForSpace('space-main', { baseCurrency: 'RUB', ratesUrl: 'https://rates.test/cbr' })
+    getSqlite().exec("INSERT INTO vps (id,status,currency,monthlyRate) VALUES ('v','active','KZT',100)")
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+      Valute: { KZT: { CharCode: 'KZT', Nominal: 100, Value: 19.55 } },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const [stats, proxy] = await Promise.all([
+      app.inject({ url: '/api/dashboard/stats' }),
+      app.inject({ url: '/api/rates-proxy' }),
+    ])
+    expect(proxy.statusCode).toBe(200)
+    expect(stats.json()).toMatchObject({ baseCurrency: 'RUB', monthlyBurnEstimate: 19.55 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('fetches the saved ratesUrl', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ USD: 1 }))
     vi.stubGlobal('fetch', fetchMock)

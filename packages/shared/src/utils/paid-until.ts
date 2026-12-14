@@ -1,4 +1,6 @@
 import { accountBalanceApi } from './account-balance.js'
+import { vpsTariffComparableDailyRate } from './billing.js'
+import { toIsoCurrency } from './currency.js'
 
 export interface PaidUntilVps {
   id: string
@@ -14,6 +16,10 @@ export interface PaidUntilVps {
 export interface PaidUntilAccount {
   id: string
   billingMode?: string | null
+  currency?: string | null
+  balanceCurrency?: string | null
+  balance_currency?: string | null
+  balanceUpdatedAt?: string | null
   balance_api?: number | null
   balanceApi?: number | null
 }
@@ -27,79 +33,117 @@ export interface PaidUntilPayment {
 export interface PaidUntilLedgerRow {
   providerAccountId?: string | null
   direction?: string | null
+  currency?: string | null
   amount?: number | string | null
 }
 
 export interface PaidUntilContext {
   vps: PaidUntilVps[]
   providerAccounts: PaidUntilAccount[]
-  payments: PaidUntilPayment[]
+  payments?: PaidUntilPayment[]
   balanceLedger: PaidUntilLedgerRow[]
   now?: Date
 }
 
-function getAccountBalance(
-  accountId: string,
-  providerAccounts: PaidUntilAccount[],
-  balanceLedger: PaidUntilLedgerRow[],
-): number {
-  const account = providerAccounts.find((a) => a.id === accountId)
-  const apiBalance = account ? accountBalanceApi(account) : null
-  if (apiBalance != null) return apiBalance
-  const ledgerRows = balanceLedger.filter((row) => row.providerAccountId === accountId)
-  const credits = ledgerRows
-    .filter((r) => r.direction === 'credit')
-    .reduce((acc, r) => acc + Number(r.amount || 0), 0)
-  const debits = ledgerRows
-    .filter((r) => r.direction === 'debit')
-    .reduce((acc, r) => acc + Number(r.amount || 0), 0)
-  return credits - debits
+/** Срок оплаты без времени — календарная дата, её нельзя сдвигать на часовой пояс UTC. */
+export function calendarDate(value?: string | null): Date | null {
+  if (!value) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(value)
+  if (!match) return null
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (d.getDate() !== Number(match[3]) || d.getMonth() !== Number(match[2]) - 1) return null
+  if (value.length === 10) return d
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return null
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+export function calendarDaysBetween(date: Date, now: Date): number {
+  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())
+  return (day(date) - day(now)) / 86_400_000
+}
+
+function accountCurrency(a: PaidUntilAccount): string | undefined {
+  const cur = a.currency?.trim() || a.balance_currency?.trim() || a.balanceCurrency?.trim()
+  return cur ? toIsoCurrency(cur) : undefined
+}
+
+export function ledgerBalances(accounts: PaidUntilAccount[], rows: PaidUntilLedgerRow[]) {
+  const currencies = new Map(accounts.map((a) => [a.id, accountCurrency(a)]))
+  const inferred = new Map<string, string>()
+  const balances = new Map<string, number>()
+  for (const row of rows) {
+    const id = row.providerAccountId
+    if (!id || !currencies.has(id) || (row.direction !== 'credit' && row.direction !== 'debit')) continue
+    const cur = row.currency?.trim() ? toIsoCurrency(row.currency) : undefined
+    if (cur && currencies.get(id) && currencies.get(id) !== cur) continue
+    if (cur && !currencies.get(id)) {
+      if (inferred.has(id) && inferred.get(id) !== cur) {
+        currencies.delete(id)
+        balances.delete(id)
+        continue
+      }
+      inferred.set(id, cur)
+    }
+    const amount = Number(row.amount)
+    if (!Number.isFinite(amount)) continue
+    balances.set(id, (balances.get(id) ?? 0) + (row.direction === 'credit' ? amount : -amount))
+  }
+  return balances
+}
+
+export function coveredDays(balance: number, dailyRate: number): number {
+  const days = Math.max(0, balance) / dailyRate
+  // 0.3 / 0.1 даёт 2.9999999999999996.
+  return Math.floor(days + 1e-9)
+}
+
+export function paidUntilDates(ctx: PaidUntilContext): Map<string, Date> {
+  const { vps, providerAccounts, now = new Date() } = ctx
+  const accounts = new Map(providerAccounts.map((a) => [a.id, a]))
+  const dates = new Map<string, Date>()
+  const groups = new Map<string, { ids: string[]; rate: number; currency?: string }>()
+  for (const item of vps) {
+    if (item.status !== 'active') continue
+    const date = calendarDate(item.paidUntil)
+    if (date) dates.set(item.id, date)
+    const account = accounts.get(item.providerAccountId ?? '')
+    if (!account) continue
+    const daily = item.tariffType === 'daily' ||
+      (!item.tariffType && (account.billingMode === 'daily' || Number(item.dailyRate) > 0))
+    if (!daily) continue
+    const group = groups.get(account.id) ?? { ids: [], rate: 0, currency: accountCurrency(account) }
+    const currency = item.currency?.trim() ? toIsoCurrency(item.currency) : group.currency
+    group.currency ??= currency
+    const rate = vpsTariffComparableDailyRate(item)
+    // Нельзя оценить общий расход, если часть ставок неизвестна или в другой валюте.
+    group.rate += rate > 0 && currency === group.currency ? rate : NaN
+    group.ids.push(item.id)
+    groups.set(account.id, group)
+  }
+
+  let ledger: Map<string, number> | undefined
+  for (const [id, group] of groups) {
+    if (!(group.rate > 0)) continue
+    const account = accounts.get(id)!
+    const api = accountBalanceApi(account)
+    if (api == null) {
+      ledger ??= ledgerBalances(providerAccounts.map((a) => ({
+        ...a, currency: groups.get(a.id)?.currency ?? a.currency,
+      })), ctx.balanceLedger)
+    }
+    const balance = api ?? ledger?.get(id)
+    if (balance == null) continue
+    const asOf = api != null ? calendarDate(account.balanceUpdatedAt) ?? now : now
+    const date = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate() + coveredDays(balance, group.rate))
+    if (Number.isFinite(date.getTime())) {
+      for (const vpsId of group.ids) dates.set(vpsId, date)
+    }
+  }
+  return dates
 }
 
 export function getPaidUntilDate(item: PaidUntilVps, ctx: PaidUntilContext): Date | null {
-  const { vps, providerAccounts, payments, balanceLedger, now = new Date() } = ctx
-  if (item.status !== 'active') return null
-  const account = providerAccounts.find((a) => a.id === item.providerAccountId)
-  const tariffType = item.tariffType || (Number(item.dailyRate || 0) > 0 ? 'daily' : 'monthly')
-  const isDailyBilling = tariffType === 'daily' || account?.billingMode === 'daily'
-
-  const paidUntilFromApi = item.paidUntil
-    ? (() => {
-        const d = new Date(item.paidUntil)
-        return Number.isNaN(d.getTime()) ? null : d
-      })()
-    : null
-
-  const isPaidUntilNextDay =
-    paidUntilFromApi != null &&
-    (() => {
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-      const diffMs = paidUntilFromApi.getTime() - today.getTime()
-      const diffDays = Math.round(diffMs / (24 * 60 * 60 * 1000))
-      return diffDays >= 0 && diffDays <= 2
-    })()
-
-  const shouldCalculateFromBalance = isDailyBilling || isPaidUntilNextDay
-  if (!shouldCalculateFromBalance && paidUntilFromApi) return paidUntilFromApi
-
-  const dailyRate = Number(item.dailyRate || 0)
-  const monthlyRate = Number(item.monthlyRate || 0)
-  const burnRate = tariffType === 'daily' ? dailyRate : monthlyRate / 30
-  if (!Number.isFinite(burnRate) || burnRate <= 0) return paidUntilFromApi
-
-  const accountBalance = getAccountBalance(item.providerAccountId ?? '', providerAccounts, balanceLedger)
-  const activeInAccount = vps.filter(
-    (v) => v.providerAccountId === item.providerAccountId && v.status === 'active',
-  ).length
-  const allocatedBalance = activeInAccount > 0 ? Math.max(0, accountBalance) / activeInAccount : 0
-  const directPayments = payments
-    .filter((p) => p.vpsId === item.id && p.type === 'direct_vps_payment')
-    .reduce((acc, p) => acc + Number(p.amount || 0), 0)
-  const funds = directPayments + allocatedBalance
-  const coveredDays = Math.floor(funds / burnRate)
-  if (!Number.isFinite(coveredDays) || coveredDays <= 0) return paidUntilFromApi
-
-  const paidUntil = new Date(now)
-  paidUntil.setDate(paidUntil.getDate() + coveredDays)
-  return paidUntil
+  return paidUntilDates(ctx).get(item.id) ?? null
 }

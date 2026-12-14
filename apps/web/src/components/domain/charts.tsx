@@ -1,3 +1,4 @@
+import { roundMoney } from '@cfdm/shared/utils/billing'
 import {
   Bar,
   BarChart,
@@ -34,17 +35,16 @@ import {
   availablePaymentYears,
   availableExpenseYears,
   type PaymentChartFilter,
+  type TransactionValue,
 } from '@/lib/chart-analytics'
 
 import type { Vps, Provider, Payment, Settings, RatesData, ServerProject, BalanceLedgerRow } from '@/types/entities'
 import {
   canonicalPaymentType,
-  convertCurrency,
   convertVpsMonthlyBurnToBase,
   formatCurrency,
   monthKey,
   paymentTypeLabel,
-  toIsoCurrency,
 } from '@/lib/format'
 import { providerByIdMap } from '@/lib/billmanager'
 import { aggregateBurnByProject } from '@/lib/project-analytics'
@@ -97,7 +97,6 @@ const EXPENSE_CONFIG: ChartConfig = {
 export function MonthlyExpenseChart({
   vps,
   providers,
-  providerAccounts,
   settings,
   ratesData,
   className,
@@ -106,7 +105,6 @@ export function MonthlyExpenseChart({
 }: {
   vps: Vps[]
   providers: Provider[]
-  providerAccounts?: { id: string; name: string; providerId: string }[]
   settings: Settings[]
   ratesData: RatesData | null
   className?: string
@@ -115,20 +113,17 @@ export function MonthlyExpenseChart({
 }) {
   const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
   const providerById = providerByIdMap(providers)
-  const accountById = new Map((providerAccounts ?? []).map((a) => [a.id, a]))
-
-  const monthlyByAccount = new Map<string, number>()
+  const monthlyByProvider = new Map<string, number>()
   for (const v of vps) {
-    const provider = providerById.get(v.providerId)
-    const converted = convertVpsMonthlyBurnToBase(v, provider, settings, ratesData)
-    monthlyByAccount.set(v.providerAccountId, (monthlyByAccount.get(v.providerAccountId) ?? 0) + converted)
+    if (v.status !== 'active') continue
+    const converted = convertVpsMonthlyBurnToBase(v, providerById.get(v.providerId), settings, ratesData)
+    monthlyByProvider.set(v.providerId, (monthlyByProvider.get(v.providerId) ?? 0) + converted)
   }
 
-  const data = Array.from(monthlyByAccount.entries())
-    .map(([accountId, value]) => ({
-      accountId,
-      name: accountById.get(accountId)?.name ?? accountId,
-      expense: Math.round(value),
+  const data = Array.from(monthlyByProvider.entries())
+    .map(([id, value]) => ({
+      name: providerById.get(id)?.name ?? '—',
+      expense: roundMoney(value),
     }))
     .sort((a, b) => b.expense - a.expense)
     .slice(0, 10)
@@ -137,9 +132,11 @@ export function MonthlyExpenseChart({
     <ChartShell
       className={className}
       title={title}
-      description={description ?? `Топ-10 по monthly rate, в ${baseCurrency}`}
+      description={description ?? `Топ-10 по расходам, в ${baseCurrency}`}
     >
-        {data.length === 0 ? (
+        {[...monthlyByProvider.values()].some((n) => !Number.isFinite(n)) ? (
+          <ChartEmpty message="Нет курса для пересчёта" />
+        ) : data.length === 0 ? (
           <ChartEmpty message="Нет данных для графика" />
         ) : (
         <ChartContainer config={EXPENSE_CONFIG} className="h-72 w-full" aria-label="График расходов по VPS">
@@ -161,12 +158,12 @@ const PIE_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(-
 export function PaymentsPieChart({
   payments,
   settings,
-  ratesData,
+  transactionValue,
   className,
 }: {
   payments: Payment[]
   settings: Settings[]
-  ratesData: RatesData | null
+  transactionValue: TransactionValue
   className?: string
 }) {
   const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
@@ -175,12 +172,12 @@ export function PaymentsPieChart({
     const byType = new Map<string, number>()
     for (const p of payments) {
       const type = canonicalPaymentType(p.type)
-      const converted = convertCurrency(Number(p.amount), toIsoCurrency(p.currency), baseCurrency, ratesData)
+      const converted = transactionValue(p)
       byType.set(type, (byType.get(type) ?? 0) + converted)
     }
     const entries = Array.from(byType.entries())
-      .map(([type, amount]) => ({ type, amount: Math.round(amount) }))
-      .filter((row) => row.amount > 0)
+      .map(([type, amount]) => ({ type, amount: roundMoney(amount) }))
+      .filter((row) => row.amount !== 0)
       .sort((a, b) => b.amount - a.amount)
 
     const config: ChartConfig = {
@@ -193,7 +190,7 @@ export function PaymentsPieChart({
       }
     })
     return { data: entries, chartConfig: config }
-  }, [payments, baseCurrency, ratesData])
+  }, [payments, transactionValue])
 
   return (
     <ChartShell
@@ -201,7 +198,9 @@ export function PaymentsPieChart({
       title="Платежи по типам"
       description={`Структура в ${baseCurrency}`}
     >
-        {data.length === 0 ? (
+        {data.some((row) => !Number.isFinite(row.amount)) ? (
+          <ChartEmpty message="Нет курса для пересчёта" />
+        ) : data.length === 0 ? (
           <ChartEmpty message="Нет данных о платежах" />
         ) : (
         <ChartContainer config={chartConfig} className="mx-auto h-72 w-full" aria-label="График платежей по типам">
@@ -230,9 +229,9 @@ export function PaymentsPieChart({
 function DashboardMonthlyBarChart({
   payments,
   settings,
-  ratesData,
+  transactionValue,
   title,
-  description = 'Последние 12 мес',
+  description = 'По месяцам выбранного года',
   chartColor,
   paymentFilter,
   className,
@@ -240,7 +239,7 @@ function DashboardMonthlyBarChart({
 }: {
   payments: Payment[]
   settings: Settings[]
-  ratesData: RatesData | null
+  transactionValue: TransactionValue
   title: string
   description?: string
   chartColor: string
@@ -256,8 +255,8 @@ function DashboardMonthlyBarChart({
   const effectiveYear = years.includes(year) ? year : currentYear
 
   const data = useMemo(
-    () => aggregatePaymentsByMonthYear(payments, effectiveYear, settings, ratesData, paymentFilter),
-    [payments, effectiveYear, settings, ratesData, paymentFilter],
+    () => aggregatePaymentsByMonthYear(payments, effectiveYear, transactionValue, paymentFilter),
+    [payments, effectiveYear, transactionValue, paymentFilter],
   )
 
   const chartConfig: ChartConfig = useMemo(
@@ -296,7 +295,9 @@ function DashboardMonthlyBarChart({
           </div>
       }
     >
-        {!hasData ? (
+        {data.some((row) => !Number.isFinite(row.amount)) ? (
+          <ChartEmpty message="Нет курса для пересчёта" />
+        ) : !hasData ? (
           <ChartEmpty message="Нет данных за выбранный период" />
         ) : (
           <ChartContainer config={chartConfig} className="h-72 w-full" aria-label={ariaLabel}>
@@ -321,7 +322,7 @@ function DashboardMonthlyBarChart({
 export function DashboardPaymentsChart(props: {
   payments: Payment[]
   settings: Settings[]
-  ratesData: RatesData | null
+  transactionValue: TransactionValue
   className?: string
 }) {
   return (
@@ -342,6 +343,7 @@ export function DashboardExpensesChart({
   providers,
   settings,
   ratesData,
+  transactionValue,
   className,
 }: {
   payments: Payment[]
@@ -350,6 +352,7 @@ export function DashboardExpensesChart({
   providers: Provider[]
   settings: Settings[]
   ratesData: RatesData | null
+  transactionValue: TransactionValue
   className?: string
 }) {
   const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
@@ -372,8 +375,9 @@ export function DashboardExpensesChart({
         effectiveYear,
         settings,
         ratesData,
+        transactionValue,
       ),
-    [payments, balanceLedger, vps, providers, effectiveYear, settings, ratesData],
+    [payments, balanceLedger, vps, providers, effectiveYear, settings, ratesData, transactionValue],
   )
 
   const chartConfig: ChartConfig = useMemo(
@@ -416,7 +420,9 @@ export function DashboardExpensesChart({
           </div>
       }
     >
-        {!hasData ? (
+        {data.some((row) => !Number.isFinite(row.amount)) ? (
+          <ChartEmpty message="Нет курса для пересчёта" />
+        ) : !hasData ? (
           <ChartEmpty message="Нет данных за выбранный период" />
         ) : (
           <ChartContainer config={chartConfig} className="h-72 w-full" aria-label="График расходов по месяцам">
@@ -441,12 +447,12 @@ export function DashboardExpensesChart({
 export function MonthlyTrendChart({
   payments,
   settings,
-  ratesData,
+  transactionValue,
   className,
 }: {
   payments: Payment[]
   settings: Settings[]
-  ratesData: RatesData | null
+  transactionValue: TransactionValue
   className?: string
 }) {
   const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
@@ -454,11 +460,11 @@ export function MonthlyTrendChart({
   for (const p of payments) {
     const key = monthKey(p.date)
     if (!key) continue
-    const converted = convertCurrency(Number(p.amount), toIsoCurrency(p.currency), baseCurrency, ratesData)
+    const converted = transactionValue(p)
     byMonth.set(key, (byMonth.get(key) ?? 0) + converted)
   }
   const data = Array.from(byMonth.entries())
-    .map(([month, amount]) => ({ month, amount: Math.round(amount) }))
+    .map(([month, amount]) => ({ month, amount: roundMoney(amount) }))
     .sort((a, b) => a.month.localeCompare(b.month))
     .slice(-12)
 
@@ -470,7 +476,9 @@ export function MonthlyTrendChart({
       title="Динамика платежей"
       description={`Последние 12 месяцев, ${baseCurrency}`}
     >
-        {data.length === 0 ? (
+        {data.some((row) => !Number.isFinite(row.amount)) ? (
+          <ChartEmpty message="Нет курса для пересчёта" />
+        ) : data.length === 0 ? (
           <ChartEmpty message="Нет данных за выбранный период" />
         ) : (
         <ChartContainer config={trendConfig} className="h-72 w-full" aria-label="График тренда расходов">
@@ -538,7 +546,9 @@ export function ProjectExpenseChart({
       title="Расходы по проектам (мес)"
       description={`Активные VPS, в ${baseCurrency}`}
     >
-        {data.length === 0 ? (
+        {data.some((row) => !Number.isFinite(row.expense)) ? (
+          <ChartEmpty message="Нет курса для пересчёта" />
+        ) : data.length === 0 ? (
           <ChartEmpty message="Нет данных для графика" />
         ) : (
           <ChartContainer config={chartConfig} className="h-72 w-full" aria-label="График расходов по проектам">

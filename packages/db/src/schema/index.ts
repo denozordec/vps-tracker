@@ -145,7 +145,9 @@ export const vps = sqliteTable('vps', {
   customData: text('customData'),
   lastHealthStatus: text('last_health_status'),
   lastHealthCheckedAt: text('last_health_checked_at'),
-})
+}, (t) => ({
+  vps_account: index('vps_account').on(t.providerAccountId),
+}))
 
 export const payments = sqliteTable('payments', {
   id: text('id').primaryKey(),
@@ -160,7 +162,10 @@ export const payments = sqliteTable('payments', {
   providerAccountId: text('providerAccountId').references(() => providerAccounts.id),
   vpsId: text('vpsId').references(() => vps.id),
   note: text('note'),
-})
+}, (t) => ({
+  payments_account: index('payments_account').on(t.providerAccountId),
+  payments_space_date: index('payments_space_date').on(t.spaceId, t.date),
+}))
 
 export const balanceLedger = sqliteTable('balance_ledger', {
   id: text('id').primaryKey(),
@@ -176,7 +181,10 @@ export const balanceLedger = sqliteTable('balance_ledger', {
   providerAccountId: text('providerAccountId').references(() => providerAccounts.id),
   vpsId: text('vpsId').references(() => vps.id),
   note: text('note'),
-})
+}, (t) => ({
+  ledger_space_date: index('ledger_space_date').on(t.spaceId, t.date),
+  ledger_space_account_currency: index('ledger_space_account_currency').on(t.spaceId, t.providerAccountId, t.currency, t.direction, t.amount),
+}))
 
 export const settings = sqliteTable('settings', {
   id: text('id').primaryKey(),
@@ -253,7 +261,9 @@ export const notificationLog = sqliteTable('notification_log', {
   message: text('message'),
   payload: text('payload'),
   createdAt: text('createdAt').notNull(),
-})
+}, (t) => ({
+  failedWindow: index('notification_space_status_created').on(t.spaceId, t.status, t.createdAt),
+}))
 
 export const notificationState = sqliteTable('notification_state', {
   key: text('key').primaryKey(),
@@ -279,7 +289,9 @@ export const vpsHealthChecks = sqliteTable('vps_health_checks', {
   status: text('status').notNull(),
   latencyMs: integer('latencyMs'),
   error: text('error'),
-})
+}, (t) => ({
+  health_space_vps_checked: index('health_space_vps_checked').on(t.spaceId, t.vpsId, t.checkedAt),
+}))
 
 export const auditLog = sqliteTable('audit_log', {
   id: text('id').primaryKey(),
@@ -312,7 +324,11 @@ export const syncLog = sqliteTable('sync_log', {
   paymentsCount: integer('paymentsCount'),
   error: text('error'),
   summary: text('summary'),
-})
+}, (t) => ({
+  sync_space_started: index('sync_space_started').on(t.spaceId, t.startedAt),
+  sync_account_started: index('sync_account_started').on(t.spaceId, t.accountId, t.startedAt),
+  sync_account_finished: index('sync_account_finished').on(t.spaceId, t.accountId, t.status, t.finishedAt),
+}))
 
 export const activeTariffs = sqliteTable('active_tariffs', {
   id: text('id').primaryKey(),
@@ -394,6 +410,8 @@ export const censorcheckRuns = sqliteTable(
     detectedHoster: text('detectedHoster'),
   },
   (t) => ({
+    censorcheck_space_probe_created: index('censorcheck_space_probe_created').on(t.spaceId, t.probePublicIp, t.createdAt, t.id),
+    censorcheck_space_created: index('censorcheck_space_created').on(t.spaceId, t.createdAt, t.id),
     runIdUniq: uniqueIndex('censorcheck_runs_runId').on(t.runId),
     probeCreated: index('censorcheck_runs_probe_created').on(t.probePublicIp, t.createdAt),
     matchedCreated: index('censorcheck_runs_matched_created').on(t.matchedVpsId, t.createdAt),
@@ -445,6 +463,8 @@ export const ipregionRuns = sqliteTable(
     detectedHoster: text('detectedHoster'),
   },
   (t) => ({
+    ipregion_space_probe_created: index('ipregion_space_probe_created').on(t.spaceId, t.probePublicIp, t.createdAt, t.id),
+    ipregion_space_created: index('ipregion_space_created').on(t.spaceId, t.createdAt, t.id),
     runIdUniq: uniqueIndex('ipregion_runs_runId').on(t.runId),
     probeCreated: index('ipregion_runs_probe_created').on(t.probePublicIp, t.createdAt),
     matchedCreated: index('ipregion_runs_matched_created').on(t.matchedVpsId, t.createdAt),

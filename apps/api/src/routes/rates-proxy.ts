@@ -1,3 +1,4 @@
+import { fetchSavedRates } from '../services/rates.js'
 import type { FastifyPluginAsync } from 'fastify'
 import { settingsRepository } from '@cfdm/db/repositories/settings'
 
@@ -13,11 +14,7 @@ export const ratesProxyRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: 'url должен совпадать с ratesUrl из настроек' } })
     }
     try {
-      const response = await fetch(ratesUrl, { signal: AbortSignal.timeout(10_000) })
-      if (!response.ok) {
-        return reply.code(502).send({ error: { code: 'UPSTREAM', message: `Upstream returned ${response.status}` } })
-      }
-      return await response.json()
+      return await fetchSavedRates(ratesUrl)
     } catch (err) {
       return reply.code(502).send({ error: { code: 'UPSTREAM', message: (err as Error).message || 'Failed to fetch rates' } })
     }

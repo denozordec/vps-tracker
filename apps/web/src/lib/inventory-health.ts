@@ -5,6 +5,7 @@ export {
   accountHasApiLedgerMismatch,
   lastOkSyncFinishedAt,
   computeInventoryHealth,
+  expiryStats,
   countInventoryIssues,
   countExpiringWithin7Days,
   getStaleSyncAccountIds,

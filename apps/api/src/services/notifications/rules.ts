@@ -1,6 +1,7 @@
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, schema } from '@cfdm/db'
-import { getPaidUntilDate } from '@cfdm/shared/utils/paid-until'
+import { balanceLedgerRepository } from '@cfdm/db/repositories/balance-ledger'
+import { calendarDaysBetween, paidUntilDates } from '@cfdm/shared/utils/paid-until'
 import type { NotificationPayload } from './types.js'
 
 const UPCOMING_DAYS = 7
@@ -20,7 +21,7 @@ export function buildPaymentExpiryNotification(now = new Date()): NotificationPa
   const vpsList = db
     .select()
     .from(schema.vps)
-    .where(eq(schema.vps.spaceId, spaceId))
+    .where(and(eq(schema.vps.spaceId, spaceId), eq(schema.vps.status, 'active')))
     .orderBy(desc(schema.vps.createdAt))
     .all()
   const providerAccounts = db
@@ -28,26 +29,19 @@ export function buildPaymentExpiryNotification(now = new Date()): NotificationPa
     .from(schema.providerAccounts)
     .where(eq(schema.providerAccounts.spaceId, spaceId))
     .all()
-  const payments = db.select().from(schema.payments).where(eq(schema.payments.spaceId, spaceId)).all()
-  const balanceLedger = db
-    .select()
-    .from(schema.balanceLedger)
-    .where(eq(schema.balanceLedger.spaceId, spaceId))
-    .all()
+  const balanceLedger = providerAccounts.some((a) => a.balanceApi == null)
+    ? balanceLedgerRepository.totalsByAccount() : []
   const providers = db.select().from(schema.providers).where(eq(schema.providers.spaceId, spaceId)).all()
-
-  const threshold = new Date(now)
-  threshold.setDate(threshold.getDate() + UPCOMING_DAYS)
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  const ctx = { vps: vpsList, providerAccounts, payments, balanceLedger, now }
+  const providerNames = new Map(providers.map((p) => [p.id, p.name]))
+  const dates = paidUntilDates({ vps: vpsList, providerAccounts, balanceLedger, now })
 
   const upcoming: { vps: VpsRow; paidUntil: Date; provider: string }[] = []
   for (const vps of vpsList) {
-    if (vps.status !== 'active') continue
-    const paidUntil = getPaidUntilDate(vps, ctx)
-    if (!paidUntil || paidUntil > threshold || paidUntil < todayStart) continue
-    const provider = providers.find((p) => p.id === vps.providerId)
-    upcoming.push({ vps, paidUntil, provider: provider?.name || '-' })
+    const paidUntil = dates.get(vps.id)
+    if (!paidUntil) continue
+    const days = calendarDaysBetween(paidUntil, now)
+    if (days < 0 || days > UPCOMING_DAYS) continue
+    upcoming.push({ vps, paidUntil, provider: providerNames.get(vps.providerId ?? '') || '-' })
   }
   upcoming.sort((a, b) => a.paidUntil.getTime() - b.paidUntil.getTime())
   if (upcoming.length === 0) return null

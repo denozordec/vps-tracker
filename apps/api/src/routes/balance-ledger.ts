@@ -10,7 +10,13 @@ export const balanceLedgerRoutes: FastifyPluginAsync = async (app) => {
     if (!parsed.success) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: parsed.error.message } })
     }
-    return reply.code(201).send(balanceLedgerRepository.create(parsed.data))
+    const { type, direction } = parsed.data
+    const inferred = ['topup', 'provider_balance_topup', 'credit'].includes(type) ? 'credit'
+      : ['daily_debit', 'monthly_debit', 'debit'].includes(type) ? 'debit' : null
+    if (!direction && !inferred) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Укажите направление движения' } })
+    }
+    return reply.code(201).send(balanceLedgerRepository.create({ ...parsed.data, direction: direction ?? inferred }))
   })
 
   app.put<{ Params: { id: string } }>('/api/balance-ledger/:id', async (req, reply) => {

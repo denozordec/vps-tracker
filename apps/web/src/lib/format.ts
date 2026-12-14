@@ -1,5 +1,21 @@
-import type { Settings, RatesData, Vps, Provider } from '@/types/entities'
+import type { Settings, RatesData, Provider } from '@/types/entities'
+import { calendarDate } from '@/lib/paid-until'
+import { toIsoCurrency } from '@cfdm/shared/utils/currency'
+import { convertCurrency, convertWithProviderRate, vpsTariffComparableDailyRate, vpsTariffMonthlyBurn } from '@cfdm/shared/utils/billing'
 import { COUNTRIES, COUNTRY_BY_CODE, COUNTRY_BY_NAME_RU } from '@cfdm/shared/geo'
+
+export { toIsoCurrency }
+export {
+  convertCurrency,
+  convertVpsMonthlyBurnToBase,
+  convertWithProviderRate,
+  effectiveVpsTariffCurrency,
+  normalizeRatesPayload,
+  parseProviderFxRate,
+  vpsTariffComparableDailyRate,
+  vpsTariffMonthlyBurn,
+  type ConvertedWithProvider,
+} from '@cfdm/shared/utils/billing'
 
 const COUNTRY_BY_NAME_EN: Record<string, { code: string }> = Object.fromEntries(
   COUNTRIES.map((c) => [c.nameEn.toLowerCase(), c]),
@@ -131,54 +147,13 @@ export function tariffTypeLabel(type: string): string {
   return TARIFF_TYPE_LABELS[type] ?? type
 }
 
-function tariffRateNumber(value: number | string | null | undefined): number | null {
-  if (value === '' || value == null) return null
-  const n = Number(value)
-  return Number.isFinite(n) ? n : null
-}
-
 /** Сумма тарифа в валюте провайдера: суточная или месячная — по tariffType. */
 export function vpsTariffRateAmount(vps: {
   tariffType?: string | null
   dailyRate?: number | string | null
   monthlyRate?: number | string | null
 }): number {
-  const daily = tariffRateNumber(vps.dailyRate)
-  const monthly = tariffRateNumber(vps.monthlyRate)
-  if (vps.tariffType === 'daily') {
-    return daily ?? 0
-  }
-  return monthly ?? 0
-}
-
-/**
- * Сопоставимая суточная стоимость (единый знаменатель для сортировки).
- * Месячный тариф → / 30; суточный → dailyRate (fallback: monthly/30).
- */
-export function vpsTariffComparableDailyRate(vps: {
-  tariffType?: string | null
-  dailyRate?: number | string | null
-  monthlyRate?: number | string | null
-}): number {
-  const daily = tariffRateNumber(vps.dailyRate)
-  const monthly = tariffRateNumber(vps.monthlyRate)
-  if (vps.tariffType === 'daily') {
-    if (daily != null && daily > 0) return daily
-    if (monthly != null && monthly > 0) return monthly / 30
-    return 0
-  }
-  if (monthly != null && monthly > 0) return monthly / 30
-  if (daily != null && daily > 0) return daily
-  return 0
-}
-
-/** Месячный burn-rate для сортировки и отчётов (= comparable daily × 30). */
-export function vpsTariffMonthlyBurn(vps: {
-  tariffType?: string | null
-  dailyRate?: number | string | null
-  monthlyRate?: number | string | null
-}): number {
-  return vpsTariffComparableDailyRate(vps) * 30
+  return vps.tariffType === 'daily' ? vpsTariffComparableDailyRate(vps) : vpsTariffMonthlyBurn(vps)
 }
 
 const ENVIRONMENT_LABELS: Record<string, string> = {
@@ -189,87 +164,19 @@ export function environmentLabel(env: string): string {
   return ENVIRONMENT_LABELS[env] ?? env
 }
 
-const CURRENCY_SYMBOL_MAP: Record<string, string> = {
-  '€': 'EUR', '$': 'USD', '₽': 'RUB', '£': 'GBP', '¥': 'JPY', '₴': 'UAH', '₸': 'KZT',
-}
-
-export function toIsoCurrency(currency?: string | null): string {
-  if (!currency || typeof currency !== 'string') return 'USD'
-  const trimmed = currency.trim()
-  if (CURRENCY_SYMBOL_MAP[trimmed]) return CURRENCY_SYMBOL_MAP[trimmed]
-  const upper = trimmed.toUpperCase()
-  if (upper === 'RUR') return 'RUB'
-  if (trimmed.length === 3 && /^[A-Z]{3}$/i.test(trimmed)) return upper
-  return 'USD'
-}
-
-export function effectiveVpsTariffCurrency(vps: Vps, provider?: Provider | null): string {
-  const ownRaw = (vps?.currency || '').trim()
-  if (ownRaw) return toIsoCurrency(ownRaw)
-  const provRaw = (provider?.baseCurrency || '').trim()
-  if (provRaw) return toIsoCurrency(provRaw)
-  return 'RUB'
-}
+const currencyFormats = new Map<string, Intl.NumberFormat>()
 
 export function formatCurrency(amount: number, currency = 'USD'): string {
-  const safeAmount = Number.isFinite(Number(amount)) ? Number(amount) : 0
+  if (!Number.isFinite(amount)) return 'Нет курса'
   const isoCurrency = toIsoCurrency(currency)
-  return new Intl.NumberFormat('ru-RU', {
-    style: 'currency', currency: isoCurrency, minimumFractionDigits: 2,
-  }).format(safeAmount)
-}
-
-export function parseProviderFxRate(raw: unknown): number {
-  if (raw == null) return NaN
-  const s = String(raw).trim()
-  if (!s) return NaN
-  if (s.toLowerCase() === 'auto') return NaN
-  const n = Number(s.replace(',', '.'))
-  if (!Number.isFinite(n) || n <= 0) return NaN
-  return n
-}
-
-export function normalizeRatesPayload(payload: unknown): RatesData | null {
-  if (!payload || typeof payload !== 'object') return null
-  const p = payload as Record<string, unknown>
-  if (p.base && p.rates && typeof p.rates === 'object') return p as unknown as RatesData
-  const valute = p.Valute as Record<string, { CharCode?: string; Value?: number; Nominal?: number }> | undefined
-  if (valute && typeof valute === 'object') {
-    const rates: Record<string, number> = {}
-    for (const v of Object.values(valute)) {
-      const code = v?.CharCode
-      const val = Number(v?.Value)
-      const nom = Number(v?.Nominal) || 1
-      if (typeof code === 'string' && code.length === 3 && Number.isFinite(val) && val > 0 && nom > 0) {
-        rates[code] = nom / val
-      }
-    }
-    if (Object.keys(rates).length === 0) return null
-    return { base: 'RUB', rates, date: typeof p.Date === 'string' ? p.Date : '' }
+  let formatter = currencyFormats.get(isoCurrency)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('ru-RU', {
+      style: 'currency', currency: isoCurrency, minimumFractionDigits: 2,
+    })
+    currencyFormats.set(isoCurrency, formatter)
   }
-  return null
-}
-
-export function convertCurrency(
-  amount: number,
-  fromCurrency: string,
-  toCurrency: string,
-  ratesData: RatesData | null,
-): number {
-  const safeAmount = Number(amount)
-  if (!Number.isFinite(safeAmount)) return 0
-  const from = toIsoCurrency(fromCurrency)
-  const to = toIsoCurrency(toCurrency)
-  if (!from || !to || from === to) return safeAmount
-  if (!ratesData || !ratesData.rates || !ratesData.base) return safeAmount
-  const apiBase = ratesData.base.toUpperCase()
-  const rates: Record<string, number> = { ...ratesData.rates, [apiBase]: 1 }
-  const rateFrom = rates[from]
-  const rateTo = rates[to]
-  if (!Number.isFinite(rateFrom) || rateFrom <= 0 || !Number.isFinite(rateTo) || rateTo <= 0) {
-    return safeAmount
-  }
-  return (safeAmount / rateFrom) * rateTo
+  return formatter.format(amount)
 }
 
 export function formatInBaseCurrency(
@@ -285,46 +192,7 @@ export function formatInBaseCurrency(
   const autoConvert = settings.autoConvert !== false
   if (!autoConvert) return formatCurrency(amount, currency)
   const converted = convertCurrency(amount, currency, baseCurrency, ratesData)
-  return formatCurrency(converted, baseCurrency)
-}
-
-export interface ConvertedWithProvider {
-  value: number
-  currency: string
-  source: 'native' | 'provider' | 'global' | 'no-rates'
-}
-
-export function convertWithProviderRate(
-  amount: number,
-  currency: string,
-  provider: Provider | null | undefined,
-  appSettings: Settings[] | Settings | null,
-  ratesData: RatesData | null,
-): ConvertedWithProvider {
-  const safeAmount = Number(amount)
-  const settings: Partial<Settings> = Array.isArray(appSettings)
-    ? (appSettings[0] ?? {})
-    : (appSettings ?? {})
-  const appBase = (settings.baseCurrency || 'RUB').toUpperCase()
-  if (!Number.isFinite(safeAmount)) return { value: 0, currency: appBase, source: 'global' }
-  const fromCurrency = toIsoCurrency(currency || appBase)
-  if (fromCurrency === appBase) return { value: safeAmount, currency: appBase, source: 'native' }
-
-  const usdRate = parseProviderFxRate(provider?.usdRate)
-  const eurRate = parseProviderFxRate(provider?.eurRate)
-  if (fromCurrency === 'USD' && Number.isFinite(usdRate)) {
-    return { value: safeAmount * usdRate, currency: appBase, source: 'provider' }
-  }
-  if (fromCurrency === 'EUR' && Number.isFinite(eurRate)) {
-    return { value: safeAmount * eurRate, currency: appBase, source: 'provider' }
-  }
-  if (!ratesData || !ratesData.rates || !ratesData.base) {
-    return { value: safeAmount, currency: fromCurrency, source: 'no-rates' }
-  }
-  const converted = convertCurrency(safeAmount, fromCurrency, appBase, ratesData)
-  const oneConverted = convertCurrency(1, fromCurrency, appBase, ratesData)
-  const globalRatesWork = Number.isFinite(oneConverted) && Math.abs(oneConverted - 1) > 1e-8
-  return { value: converted, currency: appBase, source: globalRatesWork ? 'global' : 'no-rates' }
+  return Number.isFinite(converted) ? formatCurrency(converted, baseCurrency) : formatCurrency(amount, currency)
 }
 
 export function formatInProviderCurrency(
@@ -343,28 +211,13 @@ export function formatInProviderCurrency(
   return formatCurrency(converted.value, converted.currency)
 }
 
-/** Месячный burn-rate VPS, сконвертированный в базовую валюту приложения. */
-export function convertVpsMonthlyBurnToBase(
-  vps: Pick<Vps, 'status' | 'tariffType' | 'dailyRate' | 'monthlyRate' | 'currency' | 'providerId'>,
-  provider: Provider | null | undefined,
-  appSettings: Settings[] | Settings | null | undefined,
-  ratesData: RatesData | null,
-): number {
-  if (vps.status !== 'active') return 0
-  const settings: Partial<Settings> = Array.isArray(appSettings)
-    ? (appSettings[0] ?? {})
-    : (appSettings ?? {})
-  const autoConvert = settings.autoConvert !== false
-  const burn = vpsTariffMonthlyBurn(vps)
-  if (!Number.isFinite(burn) || burn <= 0) return 0
-  if (!autoConvert) return burn
-  const fromCurrency = effectiveVpsTariffCurrency(vps as Vps, provider)
-  return convertWithProviderRate(burn, fromCurrency, provider, appSettings ?? null, ratesData).value
+export function localDateKey(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
 export function monthKey(dateString: string): string {
-  const date = new Date(dateString)
-  if (Number.isNaN(date.getTime())) return ''
+  const date = calendarDate(dateString)
+  if (!date) return ''
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 

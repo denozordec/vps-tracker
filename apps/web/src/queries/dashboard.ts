@@ -1,26 +1,12 @@
 import { api } from '@/lib/api-client'
 
-export interface DashboardStats {
-  activeVpsCount: number
-  totalVpsCount: number
-  providerCount: number
-  accountCount: number
-  monthlyBurnEstimate: number
-  totalBalanceApi: number
-  minRunwayDays: number | null
-  expiringWithin7Days: number
-  issuesCount: number
-  lastGlobalSyncAt: string | null
-  staleSyncAccountCount: number
-  lowBalanceAccountCount: number
-}
+import { getStoredSpaceId } from '@/lib/space'
+import { snapshotKeys } from './snapshot'
 
-export const dashboardKeys = {
-  stats: ['dashboard', 'stats'] as const,
-}
+export type { DashboardStats } from '@cfdm/shared/contracts/dashboard'
 
-export const dashboardStatsQueryOptions = () => ({
-  queryKey: dashboardKeys.stats,
-  queryFn: () => api.fetchDashboardStats(),
+export const dashboardStatsQueryOptions = (spaceId = getStoredSpaceId()) => ({
+  queryKey: [...snapshotKeys.space(spaceId), 'dashboard', 'stats'] as const,
+  queryFn: () => api.fetchDashboardStats(spaceId),
   staleTime: 30_000,
 })

@@ -4,6 +4,7 @@
 
 import { eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, getSqlite, schema } from '@cfdm/db'
+import { paymentsRepository } from '@cfdm/db/repositories/payments'
 import { findSyncedVps } from '../providers/find-synced-vps.js'
 
 import type { VeespSyncAccount } from './context.js'
@@ -227,38 +228,11 @@ export async function syncFromVeesp(
 
   let paymentsCount = 0
   if (fetchVpsData) {
-    const existingPaymentRows = db
-      .select({ note: schema.payments.note })
-      .from(schema.payments)
-      .where(eq(schema.payments.providerAccountId, accountId))
-      .all()
-    const existingPayments = new Set(
-      existingPaymentRows.map((r) => r.note).filter((n): n is string => Boolean(n)),
+    paymentsCount = paymentsRepository.addSynced(
+      'veesp',
+      invoices.map((item) => mapInvoiceToPayment(item, accountId, fallbackCurrency)),
     )
-
-    for (const item of invoices) {
-      const payment = mapInvoiceToPayment(item, accountId, fallbackCurrency)
-      if (!payment) continue
-      const note = payment.note
-      if (existingPayments.has(note)) continue
-      const payId = `pay-veesp-${accountId}-${payment.externalId}`
-      db.insert(schema.payments)
-        .values({
-          spaceId: getCurrentSpaceId(),
-          id: payId,
-          type: payment.type,
-          date: payment.date,
-          amount: payment.amount,
-          currency: payment.currency,
-          providerAccountId: payment.providerAccountId,
-          vpsId: payment.vpsId,
-          note,
-        })
-        .run()
-      existingPayments.add(note)
-      paymentsCount++
-      syncSummary.paymentsAdded += 1
-    }
+    syncSummary.paymentsAdded = paymentsCount
   }
 
   if (fetchVpsData && balanceInfo) {

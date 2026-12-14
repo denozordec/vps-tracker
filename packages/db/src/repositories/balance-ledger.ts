@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { getDb, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
 import { generateId } from './utils.js'
@@ -24,6 +24,15 @@ function normalize(input: Partial<Row>) {
 }
 
 export const balanceLedgerRepository = {
+  totalsByAccount() {
+    const { providerAccountId, currency, direction, amount, spaceId } = schema.balanceLedger
+    return getDb()
+      .select({ providerAccountId, currency, direction, amount: sql<number>`sum(${amount})` })
+      .from(schema.balanceLedger)
+      .where(eq(spaceId, getCurrentSpaceId()))
+      .groupBy(providerAccountId, currency, direction)
+      .all()
+  },
   list(): Row[] {
     const spaceId = getCurrentSpaceId()
     return getDb()

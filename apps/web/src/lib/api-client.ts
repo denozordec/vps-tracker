@@ -52,7 +52,7 @@ async function handoffOnUnauthorized(): Promise<void> {
   }
 }
 
-async function fetchApi<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function fetchApi<T>(path: string, options: RequestInit = {}, spaceId = getStoredSpaceId()): Promise<T> {
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
   const headers = new Headers(options.headers)
   if (options.body != null && !headers.has('Content-Type')) {
@@ -63,7 +63,6 @@ async function fetchApi<T>(path: string, options: RequestInit = {}): Promise<T> 
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`)
   }
-  const spaceId = getStoredSpaceId()
   if (spaceId && !headers.has('X-Space-Id')) {
     headers.set('X-Space-Id', spaceId)
   }
@@ -116,8 +115,8 @@ function uid(): string {
 }
 
 export const api = {
-  fetchData: () => fetchApi<DataSnapshot>('/api/data'),
-  get: <T>(path: string) => fetchApi<T>(`/api/${path.replace(/^\//, '')}`),
+  fetchData: (spaceId?: string | null) => fetchApi<DataSnapshot>('/api/data', {}, spaceId),
+  get: <T>(path: string, spaceId?: string | null) => fetchApi<T>(`/api/${path.replace(/^\//, '')}`, {}, spaceId),
   fetchCollection: <T>(name: CollectionName) => fetchApi<T[]>(COLLECTION_PATHS[name]),
 
   create: <T extends { id?: string }>(name: CollectionName, record: T) =>
@@ -358,8 +357,8 @@ export const api = {
     return res.json()
   },
 
-  fetchDashboardStats: () =>
-    fetchApi<import('@/queries/dashboard').DashboardStats>('/api/dashboard/stats'),
+  fetchDashboardStats: (spaceId?: string | null) =>
+    fetchApi<import('@cfdm/shared/contracts/dashboard').DashboardStats>('/api/dashboard/stats', {}, spaceId),
 
   fetchProjects: () => fetchApi<{ id: string; name: string }[]>('/api/projects'),
 
