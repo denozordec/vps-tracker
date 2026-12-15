@@ -1,0 +1,14 @@
+.hosting-list { container: hosting / inline-size; }
+.hosting-list .hosting-name .font-medium,
+.hosting-list .hosting-money .font-medium { font-weight: 600; }
+.hosting-list .hosting-money-title > div { justify-content: flex-end; }
+.hosting-list .tariff-city > div { gap: 7px; }
+.provider-health { display:grid; gap:5px; max-width:142px; width:100%; cursor:help; }
+.provider-meter { display:flex; gap:2px; height:4px; }
+.provider-meter > span { border-radius:3px; }
+.provider-health:is(:hover, :focus-visible) .provider-meter { transform:scaleY(1.6); }
+.provider-health:is(:hover, :focus-visible) { color:var(--foreground); font-weight:500; }
+
+.hosting-list tbody td { white-space:normal; overflow-wrap:anywhere; }
+.accounts-grid .account-health > div { flex-direction:column; align-items:start; gap:2px; }
+.accounts-grid .account-health [data-slot=badge] { max-width:100%; white-space:normal; height:auto; min-height:18px; padding-block:0; }

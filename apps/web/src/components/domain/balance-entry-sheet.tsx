@@ -7,7 +7,6 @@ import type { ZodType } from 'zod'
 import { balanceLedgerSchema, type BalanceLedgerFormValues } from '@/lib/schemas'
 import type { LedgerDirection, Provider, ProviderAccount } from '@/types/entities'
 import { accountSelectLabel, providerByIdMap } from '@/lib/billmanager'
-
 import { localDateKey } from '@/lib/format'
 
 const EMPTY: BalanceLedgerFormValues = {
@@ -48,7 +47,8 @@ export function BalanceEntrySheet({
     <FormSheetRhf
       open={open}
       onOpenChange={onOpenChange}
-      title="Новая запись"
+      title="Новая запись по балансу"
+      submitLabel="Добавить запись"
       schema={balanceLedgerSchema as unknown as ZodType<BalanceLedgerFormValues>}
       defaultValues={defaultValues}
       onSubmit={onSubmit}
@@ -57,8 +57,32 @@ export function BalanceEntrySheet({
       {(form) => {
         const { register, formState: { errors }, watch, setValue } = form
         return (
-          <>
-            <FormField label="Аккаунт" htmlFor="bl-acc" error={errors.providerAccountId?.message}>
+          <div className="@container flex min-w-0 shrink-0 flex-col gap-4">
+            <div className="grid grid-cols-1 gap-3 @md:grid-cols-[minmax(0,1fr)_11rem]">
+              <FormField label="Тип операции" htmlFor="bl-dir" error={errors.direction?.message}>
+                <SelectField
+                  triggerId="bl-dir"
+                  value={watch('direction')}
+                  onValueChange={(v) => setValue('direction', (v ?? 'credit') as LedgerDirection)}
+                  options={[
+                    { value: 'credit', label: 'Приход' },
+                    { value: 'debit', label: 'Списание' },
+                  ]}
+                />
+              </FormField>
+              <FormField label="Дата" htmlFor="bl-date" error={errors.date?.message}>
+                <Input id="bl-date" type="date" lang="ru" className="tabular-nums" {...register('date')} />
+              </FormField>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3">
+              <FormField label="Сумма" htmlFor="bl-amount" error={errors.amount?.message}>
+                <Input id="bl-amount" type="number" step="0.01" inputMode="decimal" className="tabular-nums" {...register('amount')} />
+              </FormField>
+              <FormField label="Валюта" htmlFor="bl-cur" error={errors.currency?.type === 'too_small' ? 'Укажите валюту' : errors.currency?.message}>
+                <Input id="bl-cur" className="font-mono" autoCapitalize="characters" spellCheck={false} {...register('currency')} />
+              </FormField>
+            </div>
+            <FormField label="Аккаунт хостера" htmlFor="bl-acc" error={errors.providerAccountId?.message}>
               <SelectField
                 triggerId="bl-acc"
                 placeholder="Выберите аккаунт"
@@ -70,32 +94,12 @@ export function BalanceEntrySheet({
                 }))}
               />
             </FormField>
-            <FormField label="Движение" htmlFor="bl-dir">
-              <SelectField
-                triggerId="bl-dir"
-                value={watch('direction')}
-                onValueChange={(v) => setValue('direction', (v ?? 'credit') as LedgerDirection)}
-                options={[
-                  { value: 'credit', label: 'Приход' },
-                  { value: 'debit', label: 'Списание' },
-                ]}
-              />
-            </FormField>
-            <div className="grid grid-cols-3 gap-3">
-              <FormField label="Дата" htmlFor="bl-date" error={errors.date?.message}>
-                <Input id="bl-date" type="date" {...register('date')} />
-              </FormField>
-              <FormField label="Сумма" htmlFor="bl-amount" error={errors.amount?.message}>
-                <Input id="bl-amount" type="number" step="0.01" {...register('amount')} />
-              </FormField>
-              <FormField label="Валюта" htmlFor="bl-cur" error={errors.currency?.message}>
-                <Input id="bl-cur" {...register('currency')} />
+            <div className="border-t pt-4">
+              <FormField label="Заметка" htmlFor="bl-note" error={errors.note?.message}>
+                <Textarea id="bl-note" placeholder="Необязательно" {...register('note')} />
               </FormField>
             </div>
-            <FormField label="Заметка" htmlFor="bl-note">
-              <Textarea id="bl-note" {...register('note')} />
-            </FormField>
-          </>
+          </div>
         )
       }}
     </FormSheetRhf>

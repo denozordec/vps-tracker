@@ -42,8 +42,10 @@ export function TopologyToolbar({
   return (
     <TooltipProvider>
       <div
+        role="group"
+        aria-label="Масштаб и управление схемой"
         className={cn(
-          'flex items-center gap-0.5 rounded-full border border-border bg-background/95 px-1.5 py-1 shadow-sm backdrop-blur',
+          'flex items-center gap-0.5 border border-border bg-card p-1',
           className,
         )}
       >
@@ -80,6 +82,7 @@ export function TopologyToolbar({
                 size="icon-sm"
                 onClick={onToggleLock}
                 aria-label={locked ? 'Разблокировать' : 'Заблокировать'}
+                aria-pressed={locked}
               />
             }
           >

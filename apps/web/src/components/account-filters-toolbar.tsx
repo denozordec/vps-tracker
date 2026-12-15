@@ -1,23 +1,25 @@
-import { useMemo } from 'react'
-
-import { SelectField } from '@/components/select-field'
-import {
-  ListFiltersBar,
-  FilterToggleChip,
-  type FilterChip,
-} from '@/components/list-filters-bar'
+import { InventoryFilters } from '@/components/inventory-filters'
+import { ListFiltersBar } from '@/components/list-filters-bar'
+import { ToggleGroup, ToggleGroupItem } from '@cfdm/ui/components/toggle-group'
 import {
   type AccountFiltersState,
   buildDefaultAccountFilters,
-  hasActiveAccountFilters,
 } from '@/components/account-filters'
 import { billingModeLabel } from '@/lib/format'
 import type { Provider } from '@/types/entities'
+
+const presets = [
+  { id: 'all', label: 'Все', short: 'Все' },
+  { id: 'syncableOnly', label: 'С синхронизацией', short: 'Синхр.' },
+  { id: 'issuesOnly', label: 'С проблемами', short: 'Проблемы' },
+  { id: 'lowBalanceOnly', label: 'Низкий баланс', short: 'Мало средств' },
+] as const
 
 interface AccountFiltersToolbarProps {
   filters: AccountFiltersState
   onChange: (next: AccountFiltersState) => void
   providers: Provider[]
+  counts: Record<typeof presets[number]['id'], number>
   shownCount: number
   totalCount: number
 }
@@ -26,98 +28,62 @@ export function AccountFiltersToolbar({
   filters,
   onChange,
   providers,
+  counts,
   shownCount,
   totalCount,
 }: AccountFiltersToolbarProps) {
-  const chips = useMemo((): FilterChip[] => {
-    const out: FilterChip[] = []
-    if (filters.search.trim()) {
-      out.push({
-        id: 'search',
-        label: `Поиск: ${filters.search.trim()}`,
-        onRemove: () => onChange({ ...filters, search: '' }),
-      })
-    }
-    if (filters.providerIds[0]) {
-      const provider = providers.find((p) => p.id === filters.providerIds[0])
-      out.push({
-        id: 'provider',
-        label: `Хостер: ${provider?.name ?? filters.providerIds[0]}`,
-        onRemove: () => onChange({ ...filters, providerIds: [] }),
-      })
-    }
-    if (filters.billingMode) {
-      out.push({
-        id: 'billing',
-        label: `Биллинг: ${billingModeLabel(filters.billingMode)}`,
-        onRemove: () => onChange({ ...filters, billingMode: '' }),
-      })
-    }
-    return out
-  }, [filters, onChange, providers])
-
-  const toggle = (key: 'syncableOnly' | 'issuesOnly' | 'lowBalanceOnly') => {
-    onChange({ ...filters, [key]: !filters[key] })
-  }
+  const active = presets.filter(({ id }) => id !== 'all' && filters[id]).map(({ id }) => id)
 
   return (
     <ListFiltersBar
+      tabs={
+        <ToggleGroup
+          multiple
+          size="sm"
+          spacing={1}
+          aria-label="Состояние аккаунтов"
+          className="list-status-tabs account-status"
+          value={active.length ? active : ['all']}
+          onValueChange={(values) => {
+            const next = active.length && values.includes('all') ? [] : values
+            onChange({
+              ...filters,
+              syncableOnly: next.includes('syncableOnly'),
+              issuesOnly: next.includes('issuesOnly'),
+              lowBalanceOnly: next.includes('lowBalanceOnly'),
+            })
+          }}
+        >
+          {presets.map(({ id, label, short }) => (
+            <ToggleGroupItem key={id} value={id} aria-label={label + ' ' + counts[id]}>
+              <span className="account-label">{label}</span>
+              <span className="account-short">{short}</span>
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">{counts[id]}</span>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      }
       search={{
+        name: 'accounts-search',
         value: filters.search,
-        onChange: (search) => onChange({ ...filters, search }),
-        placeholder: 'Поиск по названию или логину',
+        onChange: search => onChange({ ...filters, search }),
+        placeholder: 'Название или логин…',
       }}
       controls={
-        <>
-          <SelectField
-            triggerClassName="w-full sm:w-48"
-            placeholder="Все хостеры"
-            aria-label="Фильтр по хостеру"
-            value={filters.providerIds[0] ?? null}
-            onValueChange={(v) => onChange({ ...filters, providerIds: v ? [v] : [] })}
-            options={providers.map((p) => ({ value: p.id, label: p.name }))}
-          />
-          <SelectField
-            triggerClassName="w-full sm:w-40"
-            placeholder="Любой биллинг"
-            aria-label="Фильтр по режиму биллинга"
-            value={filters.billingMode || null}
-            onValueChange={(v) =>
-              onChange({
-                ...filters,
-                billingMode: (v === 'daily' || v === 'monthly' ? v : '') as AccountFiltersState['billingMode'],
-              })
-            }
-            options={[
-              { value: 'monthly', label: billingModeLabel('monthly') },
-              { value: 'daily', label: billingModeLabel('daily') },
-            ]}
-          />
-        </>
+        <InventoryFilters
+          fields={[
+            { key: 'provider', label: 'Хостер', options: providers.map(p => ({ value: p.id, label: p.name })) },
+            { key: 'billing', label: 'Биллинг', options: ['monthly','daily'].map(value => ({ value, label: billingModeLabel(value) })) },
+          ]}
+          values={{ provider: filters.providerIds[0], billing: filters.billingMode }}
+          onChange={(key, value) => onChange(key === 'provider'
+            ? { ...filters, providerIds: value ? [value] : [] }
+            : { ...filters, billingMode: value === 'daily' || value === 'monthly' ? value : '' })}
+        />
       }
-      toggles={
-        <>
-          <FilterToggleChip
-            label="Готовы к синку"
-            active={filters.syncableOnly}
-            onClick={() => toggle('syncableOnly')}
-          />
-          <FilterToggleChip
-            label="С проблемами"
-            active={filters.issuesOnly}
-            onClick={() => toggle('issuesOnly')}
-          />
-          <FilterToggleChip
-            label="Низкий баланс"
-            active={filters.lowBalanceOnly}
-            onClick={() => toggle('lowBalanceOnly')}
-          />
-        </>
-      }
-      chips={chips}
       shown={shownCount}
       total={totalCount}
-      showReset={hasActiveAccountFilters(filters)}
+      showReset={!!(filters.providerIds.length || filters.billingMode || active.length > 1)}
       onReset={() => onChange(buildDefaultAccountFilters())}
     />
   )

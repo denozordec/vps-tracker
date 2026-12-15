@@ -24,7 +24,7 @@ export function formatSyncSummaryLine(summary: SyncSummary | null | undefined): 
   if (summary.tariffsOnly && summary.tariffsCount != null) parts.push(`тарифы: ${summary.tariffsCount}`)
   if (parts.length) return parts.join(', ')
   if (summary.vpsCount != null || summary.paymentsCount != null) {
-    return `синк: VPS ${summary.vpsCount ?? 0}, платежи ${summary.paymentsCount ?? 0}`
+    return `VPS ${summary.vpsCount ?? 0} · Платежи ${summary.paymentsCount ?? 0}`
   }
   return ''
 }

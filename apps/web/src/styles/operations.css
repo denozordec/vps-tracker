@@ -1,0 +1,51 @@
+.audit-stream { container: ops / inline-size; }
+.ops-list td { white-space:normal; overflow-wrap:anywhere; }
+.ops-list td > span { max-width:100%; }
+.ops-list td .truncate, .audit-stream .truncate { white-space:normal; overflow-wrap:anywhere; }
+.audit-stream [data-slot=timeline-item]:not(:last-child) { padding-bottom:16px; }
+.audit-event {
+  display:grid;
+  grid-template-columns:minmax(0,1.8fr) minmax(110px,.9fr) minmax(0,1fr) 88px 82px;
+  align-items:center;
+  gap:6px 16px;
+  font-size:13px;
+}
+.audit-event > [data-slot=badge] { justify-self:start; }
+.space-members [data-slot=frame-panel-header]:has(.space-invite) { container: invite / inline-size; }
+.space-invite {
+  display:grid;
+  align-items:end;
+  grid-template-columns:minmax(0,1fr) 176px max-content;
+  gap:12px;
+  width:100%;
+  max-width:620px;
+  margin-left:auto;
+}
+.space-settings {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));
+  gap:16px;
+}
+.space-settings > :not(.settings-section) { grid-column:1/-1; }
+.space-transfer { display:flex; align-items:end; gap:12px; padding:16px; }
+.space-transfer [data-slot=label], .space-invite [data-slot=label] { font-size:13px; }
+@container invite (max-width: 825px) {
+  .space-invite { max-width:none; }
+}
+@container ops (max-width: 630px) {
+  .audit-event { grid-template-columns:minmax(0,1fr) auto auto; gap:4px 8px; }
+  .audit-event > [data-slot=badge], .audit-event > time { justify-self:end; }
+  .audit-event > button { grid-column:3; grid-row:1/3; gap:4px; padding:8px 4px; }
+  .audit-event .audit-field-label { display:none; }
+  .audit-event > time, .audit-event > span { font-size:12px; }
+}
+@container invite (max-width: 630px) {
+  .space-invite { grid-template-columns:minmax(0,1fr) max-content; }
+  .space-invite > :first-child { grid-column:1/-1; }
+}
+@container invite (max-width: 380px) {
+  .space-invite { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:540px) {
+  .space-transfer { flex-direction:column; align-items:stretch; }
+}

@@ -154,7 +154,12 @@ export function filterIpregionRuns(runs: IpregionRunDto[], filters: Filter[]): I
       }
       if (filter.field === 'q') {
         const hay = runSearchText(run)
-        const hit = values.some((token) => hay.includes(token.toLowerCase()))
+        const hit = values.some(token => {
+          const iso = token.toUpperCase()
+          if (!COUNTRY_BY_CODE[iso]) return hay.includes(token.toLowerCase())
+          return inventoryCountryCode(run) === iso || run.results?.some(row =>
+            resultCountryIso(row.countryIpv4) === iso || resultCountryIso(row.countryIpv6) === iso)
+        })
         if (!hit) return false
       }
     }

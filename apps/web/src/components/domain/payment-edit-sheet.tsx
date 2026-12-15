@@ -9,7 +9,6 @@ import type { PaymentType, Provider, ProviderAccount, Vps } from '@/types/entiti
 import { localDateKey, paymentTypeLabel } from '@/lib/format'
 import { accountSelectLabel, providerByIdMap } from '@/lib/billmanager'
 
-
 const EMPTY: PaymentFormValues = {
   type: 'provider_balance_topup',
   date: '',
@@ -58,6 +57,7 @@ export function PaymentEditSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={defaultValues.id ? 'Редактировать платёж' : 'Новый платёж'}
+      submitLabel={defaultValues.id ? 'Сохранить изменения' : 'Добавить платёж'}
       schema={paymentSchema as unknown as ZodType<PaymentFormValues>}
       defaultValues={defaultValues}
       onSubmit={onSubmit}
@@ -74,21 +74,34 @@ export function PaymentEditSheet({
           }))
 
         return (
-          <>
-            <FormField label="Тип" htmlFor="pay-type" error={errors.type?.message}>
-              <SelectField
-                triggerId="pay-type"
-                value={watch('type')}
-                onValueChange={(v) => setValue('type', (v ?? 'provider_balance_topup') as PaymentType, { shouldValidate: true })}
-                options={[
-                  { value: 'provider_balance_topup', label: paymentTypeLabel('provider_balance_topup') },
-                  { value: 'direct_vps_payment', label: paymentTypeLabel('direct_vps_payment') },
-                  { value: 'daily_debit', label: paymentTypeLabel('daily_debit') },
-                  { value: 'monthly_debit', label: paymentTypeLabel('monthly_debit') },
-                ]}
-              />
-            </FormField>
-            <FormField label="Аккаунт" htmlFor="pay-acc" error={errors.providerAccountId?.message}>
+          <div className="@container flex min-w-0 shrink-0 flex-col gap-4">
+            <div className="grid grid-cols-1 gap-3 @md:grid-cols-[minmax(0,1fr)_11rem]">
+              <FormField label="Тип платежа" htmlFor="pay-type" error={errors.type?.message}>
+                <SelectField
+                  triggerId="pay-type"
+                  value={watch('type')}
+                  onValueChange={(v) => setValue('type', (v ?? 'provider_balance_topup') as PaymentType, { shouldValidate: true })}
+                  options={[
+                    { value: 'provider_balance_topup', label: paymentTypeLabel('provider_balance_topup') },
+                    { value: 'direct_vps_payment', label: paymentTypeLabel('direct_vps_payment') },
+                    { value: 'daily_debit', label: paymentTypeLabel('daily_debit') },
+                    { value: 'monthly_debit', label: paymentTypeLabel('monthly_debit') },
+                  ]}
+                />
+              </FormField>
+              <FormField label="Дата" htmlFor="pay-date" error={errors.date?.message}>
+                <Input id="pay-date" type="date" lang="ru" className="tabular-nums" {...register('date')} />
+              </FormField>
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3">
+              <FormField label="Сумма" htmlFor="pay-amount" error={errors.amount?.message}>
+                <Input id="pay-amount" type="number" step="0.01" inputMode="decimal" className="tabular-nums" {...register('amount')} />
+              </FormField>
+              <FormField label="Валюта" htmlFor="pay-cur" error={errors.currency?.type === 'too_small' ? 'Укажите валюту' : errors.currency?.message}>
+                <Input id="pay-cur" className="font-mono" autoCapitalize="characters" spellCheck={false} {...register('currency')} />
+              </FormField>
+            </div>
+            <FormField label="Аккаунт хостера" htmlFor="pay-acc" error={errors.providerAccountId?.message}>
               <SelectField
                 triggerId="pay-acc"
                 placeholder="Выберите аккаунт"
@@ -103,30 +116,21 @@ export function PaymentEditSheet({
                 }))}
               />
             </FormField>
-            <FormField label="VPS (необязательно)" htmlFor="pay-vps">
+            <FormField label="VPS (необязательно)" htmlFor="pay-vps" error={errors.vpsId?.message}>
               <SelectField
                 triggerId="pay-vps"
-                placeholder="Не привязан"
+                placeholder="Без привязки к VPS"
                 value={watch('vpsId') || ''}
                 onValueChange={(v) => setValue('vpsId', v ?? '')}
-                options={[{ value: '', label: '—' }, ...vpsOptions]}
+                options={[{ value: '', label: 'Без привязки к VPS' }, ...vpsOptions]}
               />
             </FormField>
-            <div className="grid grid-cols-3 gap-3">
-              <FormField label="Дата" htmlFor="pay-date" error={errors.date?.message}>
-                <Input id="pay-date" type="date" {...register('date')} />
-              </FormField>
-              <FormField label="Сумма" htmlFor="pay-amount" error={errors.amount?.message}>
-                <Input id="pay-amount" type="number" step="0.01" {...register('amount')} />
-              </FormField>
-              <FormField label="Валюта" htmlFor="pay-cur" error={errors.currency?.message}>
-                <Input id="pay-cur" {...register('currency')} />
+            <div className="border-t pt-4">
+              <FormField label="Заметка" htmlFor="pay-note" error={errors.note?.message}>
+                <Textarea id="pay-note" placeholder="Необязательно" {...register('note')} />
               </FormField>
             </div>
-            <FormField label="Заметка" htmlFor="pay-note">
-              <Textarea id="pay-note" {...register('note')} />
-            </FormField>
-          </>
+          </div>
         )
       }}
     </FormSheetRhf>

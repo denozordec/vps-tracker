@@ -10,7 +10,7 @@ import {
 import { toast } from 'sonner'
 
 import { snapshotQueryOptions } from '@/queries/snapshot'
-import { api } from '@/lib/api-client'
+import { api, ApiError } from '@/lib/api-client'
 import { authPortalUrl, isAuthEnabled } from '@/lib/auth'
 import { QueryState } from '@/components/query-state'
 import { CfdmIntegrationForm } from '@/components/integrations/cfdm-integration-card'
@@ -18,13 +18,7 @@ import { useAppSwitcherConfig } from '@/hooks/use-app-switcher'
 import { useSettingsSnapshot } from '@/components/settings/use-settings-section'
 import type { Settings } from '@/types/entities'
 import { Badge } from '@/components/reui/badge'
-import {
-  Frame,
-  FrameDescription,
-  FrameHeader,
-  FramePanel,
-  FrameTitle,
-} from '@/components/reui/frame'
+import { Frame, FramePanel } from '@/components/reui/frame'
 import { Button } from '@cfdm/ui/components/button'
 import {
   Collapsible,
@@ -36,7 +30,6 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemGroup,
   ItemMedia,
   ItemTitle,
 } from '@cfdm/ui/components/item'
@@ -49,15 +42,16 @@ export const Route = createFileRoute('/_auth/settings/integrations')({
   component: SettingsIntegrationsPage,
 })
 
-type IntegrationStatus = 'connected' | 'available' | 'warning'
+type IntegrationStatus = 'connected' | 'available' | 'warning' | 'disabled'
 
 const STATUS_META: Record<
   IntegrationStatus,
-  { label: string; variant: 'success' | 'secondary' | 'warning' }
+  { label: string; variant: 'success-light' | 'secondary' | 'warning-light' }
 > = {
-  connected: { label: 'Подключено', variant: 'success' },
+  connected: { label: 'Подключено', variant: 'success-light' },
   available: { label: 'Доступно', variant: 'secondary' },
-  warning: { label: 'Требует настройки', variant: 'warning' },
+  disabled: { label: 'Выключено', variant: 'secondary' },
+  warning: { label: 'Требует настройки', variant: 'warning-light' },
 }
 
 /** Integration row — preview https://reui.io/preview/base/settings-16 */
@@ -83,44 +77,47 @@ function IntegrationRow({
   const meta = STATUS_META[status]
 
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
-      <Item className="items-center gap-3 border-0 px-3.5 py-3 sm:px-4">
-        <ItemMedia variant="icon">{logo}</ItemMedia>
+    <Frame spacing="sm" className="settings-section">
+      <FramePanel className="p-0!">
+        <Collapsible open={open} onOpenChange={onOpenChange}>
+          <Item className="flex-nowrap items-center gap-3 border-0 px-4 py-3">
+            <ItemMedia variant="icon" className="text-muted-foreground">{logo}</ItemMedia>
 
-        <ItemContent className="min-w-0 gap-0">
-          <ItemTitle className="w-full min-w-0 gap-2">
-            <span className="truncate">{name}</span>
-            <Badge variant={meta.variant}>{meta.label}</Badge>
-          </ItemTitle>
-          <ItemDescription className="line-clamp-1">{description}</ItemDescription>
-        </ItemContent>
+            <ItemContent className="min-w-0 gap-1">
+              <ItemTitle className="flex! w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="wrap-anywhere">{name}</span>
+                <Badge variant={meta.variant}>{meta.label}</Badge>
+              </ItemTitle>
+              <ItemDescription className="line-clamp-none text-xs wrap-anywhere">{description}</ItemDescription>
+            </ItemContent>
 
-        <ItemActions className="ml-auto shrink-0 justify-end gap-2">
-          <CollapsibleTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-controls={`${id}-panel`}
-                aria-expanded={open}
-              />
-            }
-          >
-            Настроить
-            <ChevronDownIcon
-              aria-hidden="true"
-              data-icon="inline-end"
-              className={cn('transition-transform', open && 'rotate-180')}
-            />
-          </CollapsibleTrigger>
-        </ItemActions>
-      </Item>
+            <ItemActions className="ml-auto shrink-0 justify-end gap-2">
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`${open ? 'Свернуть' : 'Развернуть'} ${name}`}
+                    aria-controls={`${id}-panel`}
+                    aria-expanded={open}
+                  />
+                }
+              >
+                <ChevronDownIcon
+                  aria-hidden="true"
+                  className={cn('transition-transform', open && 'rotate-180')}
+                />
+              </CollapsibleTrigger>
+            </ItemActions>
+          </Item>
 
-      <CollapsibleContent id={`${id}-panel`}>
-        <div className="border-border/60 border-t px-0 py-0">{children}</div>
-      </CollapsibleContent>
-    </Collapsible>
+          <CollapsibleContent keepMounted id={`${id}-panel`}>
+            <div className="border-t">{children}</div>
+          </CollapsibleContent>
+        </Collapsible>
+      </FramePanel>
+    </Frame>
   )
 }
 
@@ -140,19 +137,15 @@ function SettingsIntegrationsPage() {
       await queryClient.invalidateQueries({ queryKey: snapshotQueryOptions().queryKey })
       toast.success('Настройки интеграции сохранены')
     },
-    onError: () => toast.error('Не удалось сохранить'),
+    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Не удалось сохранить'),
   })
 
   const appSwitcherStatus: IntegrationStatus =
     appSwitcher.apps.length > 0 ? 'connected' : 'available'
 
-  const cfdmStatus: IntegrationStatus = !current
-    ? 'available'
-    : current.integrationEnabled && current.integrationTokenSet
-      ? 'connected'
-      : current.cfdmApiUrl || current.integrationTokenSet
-        ? 'warning'
-        : 'available'
+  const cfdmStatus: IntegrationStatus = current?.integrationEnabled
+    ? current.integrationTokenSet && current.cfdmApiUrl?.trim() ? 'connected' : 'warning'
+    : current?.cfdmApiUrl || current?.integrationTokenSet ? 'disabled' : 'available'
 
   return (
     <QueryState
@@ -169,102 +162,55 @@ function SettingsIntegrationsPage() {
       }
     >
       {() => (
-        <div className="flex w-full flex-col gap-5">
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-sm font-semibold">Подключённые приложения</h2>
-              <p className="text-muted-foreground text-sm">
-                Переключение между сервисами в sidebar
+        <div className="settings-columns settings-general">
+          <IntegrationRow
+            id="cfdm"
+            name="CF Domain Manager"
+            description="Связь доменов и сервисов с серверами"
+            logo={<GlobeIcon aria-hidden />}
+            status={cfdmStatus}
+            open={openCfdm}
+            onOpenChange={setOpenCfdm}
+          >
+            <CfdmIntegrationForm
+              settings={current}
+              fallbackCfdmUrl={appSwitcher.apps.find((a) => a.id === 'cfdm')?.url}
+              isSaving={saveMut.isPending}
+              onSave={(values) => saveMut.mutate(values)}
+            />
+          </IntegrationRow>
+
+          <IntegrationRow
+            id="app-switcher"
+            name="App Switcher"
+            description={`Меню «${appSwitcher.menuLabel}» · приложений ${appSwitcher.apps.length}`}
+            logo={<LayoutGridIcon aria-hidden />}
+            status={appSwitcherStatus}
+            open={openAppSwitcher}
+            onOpenChange={setOpenAppSwitcher}
+          >
+            <div className="flex flex-col gap-3 p-4">
+              <p className="text-muted-foreground text-[13px] leading-5">
+                Список приложений и ссылки в боковом меню задаются на портале авторизации.
               </p>
+              {isAuthEnabled() ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-fit"
+                  render={<a href={portalAppsUrl} />}
+                >
+                  Открыть на портале
+                  <ExternalLinkIcon data-icon="inline-end" aria-hidden />
+                </Button>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  Для правки ссылок включите Auth Portal.
+                </p>
+              )}
             </div>
-
-            <Frame>
-              <FrameHeader className="sr-only">
-                <FrameTitle>App Switcher</FrameTitle>
-                <FrameDescription>
-                  Ссылки приложений настраиваются на auth-portal
-                </FrameDescription>
-              </FrameHeader>
-              <FramePanel className="p-0!">
-                <ItemGroup className="gap-0">
-                  <IntegrationRow
-                    id="app-switcher"
-                    name="App Switcher"
-                    description={`${appSwitcher.apps.length} приложений · меню «${appSwitcher.menuLabel}»`}
-                    logo={<LayoutGridIcon aria-hidden="true" />}
-                    status={appSwitcherStatus}
-                    open={openAppSwitcher}
-                    onOpenChange={setOpenAppSwitcher}
-                  >
-                    <div className="flex flex-col gap-3 px-3.5 py-4 sm:px-4">
-                      <p className="text-muted-foreground text-sm">
-                        Список и URL сервисов хранятся на auth-portal. Локальный редактор
-                        отключён.
-                      </p>
-                      {isAuthEnabled() ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="w-fit"
-                          render={<a href={portalAppsUrl} />}
-                        >
-                          Открыть на портале
-                          <ExternalLinkIcon data-icon="inline-end" aria-hidden="true" />
-                        </Button>
-                      ) : (
-                        <p className="text-muted-foreground text-xs">
-                          Включите auth-portal, чтобы редактировать ссылки.
-                        </p>
-                      )}
-                    </div>
-                  </IntegrationRow>
-                </ItemGroup>
-              </FramePanel>
-            </Frame>
-          </section>
-
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-              <h2 className="text-sm font-semibold">Внешние интеграции</h2>
-              <p className="text-muted-foreground text-sm">
-                Синхронизация доменов и сервисов из CF Domain Manager
-              </p>
-            </div>
-
-            <Frame>
-              <FrameHeader className="sr-only">
-                <FrameTitle>CF Domain Manager</FrameTitle>
-                <FrameDescription>URL API и integration token</FrameDescription>
-              </FrameHeader>
-              <FramePanel className="p-0!">
-                <ItemGroup className="gap-0">
-                  <IntegrationRow
-                    id="cfdm"
-                    name="CF Domain Manager"
-                    description={
-                      current?.cfdmApiUrl?.trim()
-                        ? current.cfdmApiUrl
-                        : 'URL API не сохранён — укажите продовый домен и сохраните'
-                    }
-                    logo={<GlobeIcon aria-hidden="true" />}
-                    status={cfdmStatus}
-                    open={openCfdm}
-                    onOpenChange={setOpenCfdm}
-                  >
-                    <CfdmIntegrationForm
-                      settings={current}
-                      fallbackCfdmUrl={
-                        appSwitcher.apps.find((a) => a.id === 'cfdm')?.url
-                      }
-                      isSaving={saveMut.isPending}
-                      onSave={(values) => saveMut.mutate(values)}
-                    />
-                  </IntegrationRow>
-                </ItemGroup>
-              </FramePanel>
-            </Frame>
-          </section>
+          </IntegrationRow>
         </div>
       )}
     </QueryState>

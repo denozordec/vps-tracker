@@ -1,5 +1,5 @@
-import { Link } from '@tanstack/react-router'
-import { Building2Icon, GlobeIcon, MapPinIcon, ServerIcon, ShieldAlertIcon } from 'lucide-react'
+import { ShieldAlertIcon } from 'lucide-react'
+import { ProbeDetails, probeGroup } from '@/components/censorcheck/probe-layout'
 import { useQuery } from '@tanstack/react-query'
 
 import {
@@ -19,7 +19,6 @@ import {
   IPREGION_STATUS_LABELS,
   formatCheckedAt,
   formatVpsResources,
-  runHosterLabel,
   type IpregionRunDto,
 } from './types'
 
@@ -47,70 +46,34 @@ export function GeoRunSheet({ run, open, onOpenChange }: GeoRunSheetProps) {
           </SheetDescription>
         </SheetHeader>
         {detail ? (
-          <DetailPanel>
-            <DetailPanel.Metrics
-              cards={[
-                {
-                  id: 'ip',
-                  icon: <GlobeIcon />,
-                  label: 'IP',
-                  description: detail.probePublicIp,
-                },
-                {
-                  id: 'vps',
-                  icon: <ServerIcon />,
-                  label: 'VPS',
-                  description: detail.matchedVpsId ? detail.vps?.dns || detail.matchedVpsId : 'Unknown VPS',
-                  footer: detail.matchedVpsId ? (
-                    <Link
-                      to="/vps/$vpsId"
-                      params={{ vpsId: detail.matchedVpsId }}
-                      className="text-primary text-xs"
-                    >
-                      Открыть карточку
-                    </Link>
-                  ) : undefined,
-                },
-                {
-                  id: 'hoster',
-                  icon: <Building2Icon />,
-                  label: 'Хостер',
-                  description: runHosterLabel(detail) || '—',
-                },
-                {
-                  id: 'geo',
-                  icon: <MapPinIcon />,
-                  label: 'Локация',
-                  description: detail.vps?.country || '—',
-                },
-              ]}
-            />
-            <DetailPanel.Section title="Сводка">
+          <DetailPanel className="min-h-0 overflow-y-auto px-4 pb-5">
+            <ProbeDetails run={detail} />
+            <DetailPanel.Section title="Результат проверки">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
                   status={detail.status}
                   label={IPREGION_STATUS_LABELS[detail.status] ?? detail.status}
                 />
                 {detail.vps ? (
-                  <span className="text-muted-foreground text-sm">
+                  <span className="text-muted-foreground text-[13px]">
                     {formatVpsResources(detail.vps.vcpu, detail.vps.ramGb, detail.vps.diskGb)}
                   </span>
                 ) : null}
               </div>
             </DetailPanel.Section>
             <DetailPanel.Section title="Сервисы">
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col divide-y">
                 {(detail.results ?? []).map((item) => (
-                  <div key={item.id} className="flex items-center justify-between gap-3">
+                  <div key={item.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <ServiceGlyph serviceKey={item.serviceKey} className="text-muted-foreground" />
                       <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-sm font-medium">{item.serviceLabel}</span>
-                        <span className="text-muted-foreground text-xs">{item.group}</span>
+                        <span className="wrap-anywhere text-[13px] font-medium">{item.serviceLabel}</span>
+                        <span className="text-muted-foreground text-xs">{probeGroup(item.group)}</span>
                       </div>
                     </div>
                     {item.status === 'ok' && (item.countryIpv4 || item.countryIpv6) ? (
-                      <Badge size="sm" variant="success-light" radius="full">
+                      <Badge variant="success-light" radius="full">
                         {item.countryIpv4 || item.countryIpv6}
                         {countryName(item.countryIpv4 || item.countryIpv6)
                           ? ` · ${countryName(item.countryIpv4 || item.countryIpv6)}`

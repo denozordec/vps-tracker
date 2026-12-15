@@ -1,0 +1,31 @@
+.topology-page { container: topology / inline-size; }
+.topology-editor .react-flow {
+  --xy-background-color:color-mix(in oklch,var(--background) 78%,var(--muted));
+  --xy-background-pattern-dots-color:color-mix(in oklch,var(--muted-foreground) 34%,transparent);
+  --xy-edge-stroke:color-mix(in oklch,var(--muted-foreground) 77%,var(--background));
+  --xy-edge-stroke-selected:var(--primary);
+}
+.topology-controls {
+  position:absolute;
+  left:50%;
+  transform:translateX(-50%);
+  z-index:10;
+  max-width:calc(100% - 16px);
+  overflow-x:auto;
+  scrollbar-width:none;
+  border-radius:14px;
+  background:var(--card);
+  box-shadow:0 2px 6px rgb(0 0 0 / 6%);
+}
+.topology-controls > div { width:max-content; border-radius:inherit; }
+.topology-editor .react-flow__node:focus-visible { outline:2px solid var(--ring); outline-offset:3px; border-radius:14px; }
+.topology-editor .react-flow__handle {
+  opacity:.6;
+  transition:opacity .15s;
+}
+.topology-editor .react-flow__node:is(:hover,.selected) .react-flow__handle { opacity:1; }
+.topology-editor .react-flow__edge-topology .react-flow__edge-path { vector-effect:non-scaling-stroke; }
+@container topology (max-width:560px) {
+  .topology-controls { width:max-content; }
+  .topology-controls [data-slot=button] { min-width:34px; min-height:36px; }
+}

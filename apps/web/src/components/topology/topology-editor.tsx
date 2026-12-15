@@ -27,6 +27,7 @@ import {
   type Viewport,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import './topology.css'
 import { toPng } from 'html-to-image'
 import { useQuery } from '@tanstack/react-query'
 import { useTheme } from 'next-themes'
@@ -75,6 +76,8 @@ import {
 
 type FlowNode = TopologyFlowNode
 type FlowEdge = Edge<TopologyEdgeData>
+
+const fitOptions = { padding: { x: '20px', y: '74px' }, maxZoom: 1.15 } as const
 
 interface TopologyEditorProps {
   diagramId: string
@@ -167,20 +170,16 @@ function TopologyEditorInner({
     })
   }, [cfdmServices, setNodes])
 
-  const emitSave = useCallback(() => {
-    if (skipSave.current || !hydrated.current || locked) return
-    onDocumentChange({
-      nodes,
-      edges,
-      viewport: getViewport(),
-    })
-  }, [nodes, edges, getViewport, locked, onDocumentChange])
+  const saveRef = useRef(onDocumentChange)
+  saveRef.current = onDocumentChange
 
   useEffect(() => {
     if (!hydrated.current || locked) return
-    const t = window.setTimeout(emitSave, 700)
+    const t = window.setTimeout(() => {
+      if (!skipSave.current) saveRef.current({ nodes, edges, viewport: getViewport() })
+    }, 700)
     return () => window.clearTimeout(t)
-  }, [nodes, edges, emitSave, locked])
+  }, [nodes, edges, getViewport, locked])
 
   const syncMembershipHandles = useCallback(() => {
     setEdges((eds) => applyMembershipHandles(eds, getNodes() as FlowNode[]))
@@ -474,7 +473,7 @@ function TopologyEditorInner({
   return (
     <div
       ref={wrapperRef}
-      className={cn('relative h-full min-h-[480px] w-full overflow-hidden rounded-lg', className)}
+      className={cn('topology-editor absolute inset-0 overflow-hidden', className)}
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
@@ -507,6 +506,8 @@ function TopologyEditorInner({
         edgesReconnectable={!locked}
         deleteKeyCode={locked ? null : ['Backspace', 'Delete']}
         fitView
+        fitViewOptions={fitOptions}
+        minZoom={0.18}
         colorMode={colorMode}
         defaultEdgeOptions={{
           type: 'topology',
@@ -515,23 +516,23 @@ function TopologyEditorInner({
         proOptions={{ hideAttribution: true }}
         className="bg-muted/30 h-full"
       >
-        <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
       </ReactFlow>
 
-      <div className="pointer-events-auto absolute top-3 left-3 z-10">
+      <div className="topology-controls top-3">
         <TopologyPalette
           disabled={locked}
           onPickVps={() => setAddVpsOpen(true)}
           onPlaceItem={placeItemAtCenter}
         />
       </div>
-      <div className="pointer-events-auto absolute bottom-3 left-3 z-10">
+      <div className="topology-controls bottom-3">
         <TopologyToolbar
           zoomPercent={zoomPercent}
           locked={locked}
           onZoomIn={() => void zoomIn()}
           onZoomOut={() => void zoomOut()}
-          onFitView={() => void fitView({ padding: 0.2 })}
+          onFitView={() => void fitView(fitOptions)}
           onToggleLock={() => onLockedChange(!locked)}
           onFullscreen={() => void handleFullscreen()}
           onExport={() => void handleExport()}

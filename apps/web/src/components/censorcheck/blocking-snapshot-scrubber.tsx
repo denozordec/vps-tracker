@@ -1,7 +1,6 @@
 import type { KeyboardEvent } from 'react'
 import { ChevronLeftIcon, ChevronRightIcon, HistoryIcon } from 'lucide-react'
 
-import { Badge } from '@/components/reui/badge'
 import { Frame, FramePanel } from '@/components/reui/frame'
 import { IconTile } from '@/components/reui/icon-tile'
 import { Button } from '@cfdm/ui/components/button'
@@ -81,28 +80,25 @@ export function BlockingSnapshotScrubber({
 
   return (
     <Frame dense variant="default" spacing="sm" className="w-full min-w-0">
-      <FramePanel className="flex flex-col gap-3 px-(--frame-panel-header-px) py-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <IconTile variant="soft" size="sm" className={TONE_TEXT[selected.tone]} aria-hidden="true">
+      <FramePanel className="probe-timing">
+        <div className="probe-times">
+          <IconTile variant="soft" size="sm" className={TONE_TEXT[selected.tone]} aria-hidden>
             <HistoryIcon />
           </IconTile>
-          <div className="flex min-w-0 flex-1 basis-48 flex-col gap-px">
-            <span className="flex items-center gap-2 text-sm font-medium">
-              {isLatest ? 'Сейчас' : 'Снимок'} · {formatTickTime(selected.asOf)}
-              <Badge size="sm" variant={isLatest ? 'success-light' : 'outline'}>
-                {isLatest ? 'Актуально' : `${lastIndex - index} назад`}
-              </Badge>
-            </span>
-            <span className="text-muted-foreground text-xs">
-              {describeTick
-                ? describeTick(selected)
-                : `${selected.count} проб · ${selected.issues} ${issueLabel}`}
+          <div className="flex flex-col gap-0.5" aria-live="polite">
+            <time className="text-[13px] font-semibold tabular-nums" dateTime={selected.asOf}>
+              {formatTickTime(selected.asOf)}
+            </time>
+            <span className="text-xs text-muted-foreground">
+              {describeTick ? describeTick(selected) : `${selected.issues} из ${selected.count} ${issueLabel}`}
             </span>
           </div>
+        </div>
+        <div className="probe-selector">
           <ToggleGroup
-            variant="outline"
+            className="list-status-tabs"
             size="sm"
-            spacing={0}
+            spacing={1}
             value={activePreset ? [activePreset] : []}
             onValueChange={(next) => {
               const preset = PRESETS.find((p) => p.id === next[0])
@@ -118,7 +114,7 @@ export function BlockingSnapshotScrubber({
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <div className="flex items-center gap-1">
+          <div className="probe-steps">
             <Button
               type="button"
               variant="outline"
@@ -142,48 +138,50 @@ export function BlockingSnapshotScrubber({
           </div>
         </div>
 
-        <div
-          role="toolbar"
-          aria-label="Точки измерений: ← → для перехода"
-          tabIndex={0}
-          onKeyDown={onStripKey}
-          className="focus-visible:ring-ring/50 flex h-10 items-end justify-between gap-1 rounded-md outline-none focus-visible:ring-2"
-        >
-          {ticks.map((tick, i) => (
-            <Tooltip key={tick.key}>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={`${formatTickTime(tick.asOf)}: ${tick.count} проб, ${tick.issues} ${issueLabel}`}
-                    aria-pressed={i === index}
-                    onClick={() => go(i)}
-                    className={cn(
-                      'bg-success/60 hover:bg-success/80 relative flex min-w-1.5 max-w-16 flex-1 flex-col overflow-hidden rounded-sm transition-colors',
-                      i === index && 'ring-foreground ring-offset-background ring-2 ring-offset-1',
-                    )}
-                    style={{ height: `${30 + (70 * tick.count) / maxCount}%` }}
-                  />
-                }
-              >
-                {tick.issues > 0 ? (
-                  <span
-                    aria-hidden="true"
-                    className={cn('block w-full', TONE_FILL[tick.tone])}
-                    style={{ height: `${Math.max(12, (100 * tick.issues) / tick.count)}%` }}
-                  />
-                ) : null}
-              </TooltipTrigger>
-              <TooltipContent>
-                {formatTickTime(tick.asOf)} · {tick.count} проб · {tick.issues} {issueLabel}
-              </TooltipContent>
-            </Tooltip>
-          ))}
-        </div>
-        <div className="text-muted-foreground flex justify-between text-[11px] tabular-nums">
-          <span>{formatTickTime(ticks[0]!.asOf)}</span>
-          {ticks.length > 1 ? <span>{formatTickTime(ticks[lastIndex]!.asOf)}</span> : null}
+        <div className="probe-strip">
+          <div
+            role="toolbar"
+            aria-label="Точки измерений, переход стрелками влево и вправо"
+            tabIndex={0}
+            onKeyDown={onStripKey}
+            className="focus-visible:ring-ring/50 flex h-8 items-end gap-1 overflow-x-auto rounded-md p-1 outline-none focus-visible:ring-2"
+          >
+            {ticks.map((tick, i) => (
+              <Tooltip key={tick.key}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={`${formatTickTime(tick.asOf)}: ${tick.count} проб, ${tick.issues} ${issueLabel}`}
+                      aria-pressed={i === index}
+                      onClick={() => go(i)}
+                      className={cn(
+                        'bg-success/35 hover:bg-success/60 relative flex min-w-3 flex-1 flex-col overflow-hidden rounded-sm hover:ring-2 hover:ring-foreground/75 hover:ring-offset-1 hover:ring-offset-card hover:brightness-125 focus-visible:ring-2',
+                        i === index && 'ring-foreground ring-offset-card ring-2 ring-offset-1',
+                      )}
+                      style={{ height: `${30 + (70 * tick.count) / maxCount}%` }}
+                    />
+                  }
+                >
+                  {tick.issues > 0 ? (
+                    <span
+                      aria-hidden="true"
+                      className={cn('block w-full', TONE_FILL[tick.tone])}
+                      style={{ height: `${Math.max(12, (100 * tick.issues) / tick.count)}%` }}
+                    />
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipContent>
+                  {formatTickTime(tick.asOf)} · {tick.count} проб · {tick.issues} {issueLabel}
+                </TooltipContent>
+              </Tooltip>
+            ))}
+          </div>
+          <div className="text-muted-foreground flex justify-between px-1 text-xs tabular-nums">
+            <span>{formatTickTime(ticks[0]!.asOf)}</span>
+            {ticks.length > 1 ? <span>{formatTickTime(ticks[lastIndex]!.asOf)}</span> : null}
+          </div>
         </div>
       </FramePanel>
     </Frame>

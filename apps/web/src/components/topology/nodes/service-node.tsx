@@ -3,6 +3,7 @@ import { type NodeProps } from '@xyflow/react'
 import { NetworkIcon } from 'lucide-react'
 import { cn } from '@cfdm/ui/lib/utils'
 import { Badge } from '@/components/reui/badge'
+import { IconTile } from '@/components/reui/icon-tile'
 import { lbModeBadgeVariant, lbModeLabel, type ServiceNodeData } from '../types'
 import { NodeSideHandles } from './node-side-handles'
 
@@ -10,18 +11,18 @@ function ServiceNodeComponent({ data, selected }: NodeProps & { data: ServiceNod
   return (
     <div
       className={cn(
-        'relative min-w-[200px] max-w-[280px] rounded-lg border bg-background px-3 py-2 shadow-sm',
+        'relative w-[228px] rounded-xl border bg-card p-2.5 shadow-sm',
         selected ? 'border-primary ring-2 ring-primary/20' : 'border-border',
       )}
     >
       <NodeSideHandles />
-      <div className="flex items-start gap-2">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-          <NetworkIcon className="size-4 text-muted-foreground" />
-        </div>
+      <div className="flex items-center gap-2" title="Нажмите, чтобы выделить серверы. Двойной щелчок открывает сервис.">
+        <IconTile variant="soft" size="sm" className="text-info">
+          <NetworkIcon />
+        </IconTile>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-medium">{data.label || 'Сервис'}</span>
+            <span className="truncate text-[13px] font-semibold" title={data.label}>{data.label || 'Сервис'}</span>
             {data.lbMode ? (
               <Badge variant={lbModeBadgeVariant(data.lbMode)} size="xs">
                 {lbModeLabel(data.lbMode)}

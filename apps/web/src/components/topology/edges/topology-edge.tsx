@@ -64,7 +64,7 @@ function TopologyEdgeComponent(props: EdgeProps<Edge<TopologyEdgeData>>) {
       <EdgeLabelRenderer>
         <div
           className={cn(
-            'nodrag nopan absolute z-[1000] flex max-w-[220px] flex-wrap items-center justify-center gap-1 rounded-md border border-border bg-background px-1.5 py-1 shadow-sm',
+            'nodrag nopan absolute z-[1000] flex max-w-[220px] flex-wrap items-center justify-center gap-1.5 rounded-lg bg-card px-2 py-1 text-[11px] text-muted-foreground shadow-sm ring-1 ring-border',
             selected && 'ring-1 ring-primary/40',
           )}
           style={{
@@ -73,18 +73,14 @@ function TopologyEdgeComponent(props: EdgeProps<Edge<TopologyEdgeData>>) {
             pointerEvents: 'all',
           }}
         >
-          <Badge variant="info-light" size="xs" radius="full">
-            {edgeRelationShortLabel(relation)}
-          </Badge>
+          <span>{edgeRelationShortLabel(relation)}</span>
           {title ? (
             <Badge variant="outline" size="xs" radius="full">
               {title}
             </Badge>
           ) : null}
           {protocol ? (
-            <Badge variant="primary-light" size="xs" radius="full" className="font-mono">
-              {protocol}
-            </Badge>
+            <span className="font-mono text-foreground">{protocol}</span>
           ) : null}
           {tunnelIps ? (
             <Badge variant="secondary" size="xs" radius="full" className="font-mono">

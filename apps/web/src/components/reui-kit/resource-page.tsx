@@ -10,7 +10,6 @@ import { CircleAlertIcon, FilterIcon, FilterXIcon } from 'lucide-react'
 import { CountedLineTabs } from '@/components/counted-line-tabs'
 import { Badge } from '@/components/reui/badge'
 import { DataGrid, DataGridContainer, dataGridFeatures } from '@/components/reui/data-grid/data-grid'
-import { DataGridPagination } from '@/components/reui/data-grid/data-grid-pagination'
 import { DataGridTable } from '@/components/reui/data-grid/data-grid-table'
 import {
   Filters,
@@ -20,7 +19,6 @@ import {
 import {
   Frame,
   FrameDescription,
-  FrameFooter,
   FrameHeader,
   FramePanel,
   FrameTitle,
@@ -37,6 +35,7 @@ import { EmptyState } from '@/components/empty-state'
 import { applyFiltersToData } from './filter-utils'
 import {
   FrameDataGrid,
+  DataGridPaginationBar,
   kitDataGridTableLayout,
   type DataGridColumnDef,
   type FrameDataGridProps,
@@ -50,6 +49,7 @@ export interface ResourcePageTab {
 
 type SimpleGridPassthrough<T extends object> = Pick<
   FrameDataGridProps<T>,
+  | 'inventory'
   | 'onRowClick'
   | 'pagination'
   | 'footerContent'
@@ -57,6 +57,8 @@ type SimpleGridPassthrough<T extends object> = Pick<
   | 'initialSorting'
   | 'virtualization'
   | 'height'
+  | 'rowSelection'
+  | 'onSelectionUpdate'
   | 'onRowSelectionChange'
   | 'enableColumnVisibility'
   | 'columnVisibility'
@@ -174,7 +176,8 @@ function ResourcePageSimple<T extends object>({
   emptyDescription,
   emptyAction,
   pageSize = 10,
-  enableRowSelection = false,
+  enableRowSelection = true,
+  inventory,
   toolbarExtra,
   hideHeader = false,
   pinLastColumn = false,
@@ -185,6 +188,8 @@ function ResourcePageSimple<T extends object>({
   initialSorting,
   virtualization,
   height,
+  rowSelection,
+  onSelectionUpdate,
   onRowSelectionChange,
   enableColumnVisibility,
   columnVisibility,
@@ -215,6 +220,7 @@ function ResourcePageSimple<T extends object>({
         description={hideHeader ? undefined : description}
         actions={hideHeader ? undefined : headerActions}
         toolbar={toolbarExtra}
+        inventory={inventory}
         columns={columns}
         data={data}
         rowId={getRowId}
@@ -231,6 +237,8 @@ function ResourcePageSimple<T extends object>({
         initialSorting={initialSorting}
         virtualization={virtualization}
         height={height}
+        rowSelection={rowSelection}
+        onSelectionUpdate={onSelectionUpdate}
         onRowSelectionChange={onRowSelectionChange}
         enableColumnVisibility={enableColumnVisibility}
         columnVisibility={columnVisibility}
@@ -490,15 +498,7 @@ function ResourcePageFiltered<T extends object>({
 
             <Separator />
 
-            <FrameFooter>
-              <DataGridPagination
-                sizes={[5, 10, 20, 50]}
-                rowsPerPageLabel="Строк на странице"
-                info="{from}–{to} из {count}"
-                previousPageLabel="Предыдущая"
-                nextPageLabel="Следующая"
-              />
-            </FrameFooter>
+            <DataGridPaginationBar sizes={[5, 10, 20, 50]} />
           </FramePanel>
         </Frame>
       </DataGrid>

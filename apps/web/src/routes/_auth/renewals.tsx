@@ -1,27 +1,39 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { CalendarIcon, AlertTriangleIcon, ServerIcon, CoinsIcon } from 'lucide-react'
+import { format } from 'date-fns'
+import { ru } from 'date-fns/locale'
+import {
+  CalendarClockIcon, CalendarDaysIcon, CoinsIcon, DownloadIcon, FolderKanbanIcon, ServerIcon, UserRoundIcon,
+} from 'lucide-react'
 
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { Button } from '@cfdm/ui/components/button'
+import { ToggleGroup, ToggleGroupItem } from '@cfdm/ui/components/toggle-group'
+import { Skeleton } from '@cfdm/ui/components/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@cfdm/ui/components/tooltip'
+import { CountedLineTabs } from '@/components/counted-line-tabs'
+import { dataGridCellStack } from '@/components/data-grid-cells'
+import type { DataGridColumn } from '@/components/data-grid-types'
+import { RenewalCalendar } from '@/components/domain/renewal-calendar'
+import { RenewalFunding } from '@/components/domain/renewal-funding'
+import { ServerIdentity, ServerTerm } from '@/components/domain/vps-inventory'
+import { InventoryFilters } from '@/components/inventory-filters'
+import { ListFiltersBar } from '@/components/list-filters-bar'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
+import { ProjectColorDot } from '@/components/project-color-dot'
 import { QueryState } from '@/components/query-state'
-import { KpiStatGrid } from '@/components/reui-kit'
-import { KpiStatGridSkeleton } from '@/components/skeletons'
-import { Skeleton } from '@cfdm/ui/components/skeleton'
-import {
-  Frame,
-  FrameHeader,
-  FramePanel,
-  FrameTitle,
-} from '@/components/reui/frame'
-import { Badge } from '@/components/reui/badge'
-import { Button } from '@cfdm/ui/components/button'
-import { SelectField } from '@/components/select-field'
-import { paidUntilDates } from '@/lib/paid-until'
-import { providerByIdMap } from '@/lib/billmanager'
-import { convertVpsMonthlyBurnToBase, formatCurrency } from '@/lib/format'
+import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
+import { SectionHeading } from '@/components/section-heading'
+import { TruncatedText } from '@/components/truncated-text'
+import { downloadFinanceCsv } from '@/lib/finance-csv'
+import { buildRenewalSchedule, renewalCsvRows, renewalTones, type RenewalFilters, type RenewalSchedule } from '@/lib/finance-renewals'
+import { environmentLabel, formatCurrency, localDateKey, vpsTariffMonthlyBurn } from '@/lib/format'
+import { NO_PROJECT_KEY } from '@/lib/project-analytics'
+import { fundingForSchedule } from '@/lib/renewal-funding'
+import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import '@/styles/vps-inventory.css'
+import '@/styles/renewals.css'
 
 export const Route = createFileRoute('/_auth/renewals')({
   loader: ({ context: { queryClient } }) =>
@@ -29,179 +41,237 @@ export const Route = createFileRoute('/_auth/renewals')({
   component: RenewalsPage,
 })
 
-type Horizon = '7' | '30' | '90'
-
-interface RenewalItem {
-  id: string
-  kind: 'vps'
-  label: string
-  sublabel: string
-  date: Date
-  overdue: boolean
-}
-
 function RenewalsPage() {
-  const [horizon, setHorizon] = useState<Horizon>('30')
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
-  const settings = snapshot?.settings?.[0]
-  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const baseCurrency = (settings?.baseCurrency ?? 'RUB').toUpperCase()
+  const [horizon, setHorizon] = useState('30')
+  const [filters, setFilters] = useState<RenewalFilters>({})
+  const [showCalendar, setShowCalendar] = useState(false)
+  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const settings = snapshot?.settings[0]
+  const { data: rates = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const currency = settings?.baseCurrency || 'RUB'
+  const fullPlan = useMemo(
+    () => snapshot && buildRenewalSchedule(snapshot, rates, new Date(dataUpdatedAt), Number(horizon)),
+    [snapshot, rates, dataUpdatedAt, horizon],
+  )
+  const funding = useMemo(() => snapshot && fullPlan && fundingForSchedule(snapshot, fullPlan), [snapshot, fullPlan])
+  const filtered = Object.values(filters).some(Boolean)
+  const schedule = useMemo(
+    () => filtered && snapshot && fullPlan
+      ? buildRenewalSchedule(snapshot, rates, fullPlan.today, Number(horizon), filters)
+      : fullPlan,
+    [filtered, snapshot, rates, fullPlan, horizon, filters],
+  )
+  const accounts = snapshot?.providerAccounts.filter(a => !filters.providerId || a.providerId === filters.providerId)
+  const projects = snapshot?.serverProjects ?? []
+  function updateFilters(change: RenewalFilters) {
+    setFilters(current => ({ ...current, ...change }))
+  }
+  function exportCsv() {
+    if (!schedule) return
+    const date = localDateKey(filters.date ?? schedule.end)
+    downloadFinanceCsv(`renewals-${date}.csv`, renewalCsvRows(schedule, currency))
+  }
 
-  const items = useMemo(() => {
-    if (!snapshot) return []
-    const now = new Date()
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const maxDays = Number(horizon)
-    const maxDate = new Date(todayStart)
-    maxDate.setDate(maxDate.getDate() + maxDays)
-    const dates = paidUntilDates({ ...snapshot, now })
-    const accounts = new Map(snapshot.providerAccounts.map((a) => [a.id, a]))
-    const providerById = providerByIdMap(snapshot.providers)
-    const list: RenewalItem[] = []
-    for (const v of snapshot.vps) {
-      if (v.status !== 'active') continue
-      const d = dates.get(v.id)
-      if (!d) continue
-      if (d > maxDate) continue
-      const acc = accounts.get(v.providerAccountId)
-      const providerName = acc ? providerById.get(acc.providerId)?.name ?? '' : ''
-      list.push({
-        id: v.id,
-        kind: 'vps',
-        label: v.ip || v.dns || v.id,
-        sublabel: [acc?.name, providerName].filter(Boolean).join(' · '),
-        date: d,
-        overdue: d < todayStart,
-      })
-    }
-    return list.sort((a, b) => a.date.getTime() - b.date.getTime())
-  }, [snapshot, horizon])
-
-  const overdueCount = items.filter((i) => i.overdue).length
-
-  const renewalCost = useMemo(() => {
-    if (!snapshot) return 0
-    const providers = providerByIdMap(snapshot.providers)
-    const vpsById = new Map(snapshot.vps.map((v) => [v.id, v]))
-    return items.reduce((acc, item) => {
-      const v = vpsById.get(item.id)
-      if (!v) return acc
-      return acc + convertVpsMonthlyBurnToBase(v, providers.get(v.providerId), snapshot.settings, ratesData)
-    }, 0)
-  }, [snapshot, items, ratesData])
-
-  const grouped = useMemo(() => {
-    const map = new Map<string, RenewalItem[]>()
-    for (const item of items) {
-      const key = item.date.toLocaleDateString('ru-RU', { year: 'numeric', month: 'long', day: 'numeric' })
-      const arr = map.get(key) ?? []
-      arr.push(item)
-      map.set(key, arr)
-    }
-    return [...map.entries()]
-  }, [items])
+  const columns: DataGridColumn<RenewalSchedule['rows'][number]>[] = [
+    {
+      key: 'date', header: 'Срок оплаты', size: 130, icon: CalendarClockIcon,
+      sortValue: row => row.days, sortingFn: 'basic',
+      cell: row => <ServerTerm date={row.date} daily={row.vps.tariffType === 'daily'} />,
+    },
+    {
+      key: 'server', header: 'Сервер', size: 188, icon: ServerIcon,
+      sortValue: row => row.vps.dns || row.vps.ip || row.vps.id,
+      cell: row => <ServerIdentity vps={row.vps} />,
+    },
+    {
+      key: 'account', header: 'Аккаунт', size: 165, icon: UserRoundIcon,
+      sortValue: row => [row.account, row.provider].join(' '),
+      cell: row => dataGridCellStack(row.account || '—', row.provider || '—', 'gap-0.5'),
+    },
+    {
+      key: 'project', header: 'Проект', size: 130, icon: FolderKanbanIcon,
+      sortValue: row => row.project || '',
+      cell: ({ project, vps }) => {
+        const color = projects.find(p => p.name === project)?.color
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex items-center gap-1.5 font-medium">
+              {color && <ProjectColorDot color={color} />}
+              <TruncatedText>{project || '—'}</TruncatedText>
+            </div>
+            <TruncatedText className="text-xs text-muted-foreground">{vps.environment ? environmentLabel(vps.environment) : '—'}</TruncatedText>
+          </div>
+        )
+      },
+    },
+    {
+      key: 'cost', header: 'В месяц', size: 116, icon: CoinsIcon,
+      headerClassName: 'text-right [&>div]:justify-end', className: 'text-right',
+      sortValue: row => Number.isFinite(row.cost) ? row.cost : Infinity, sortingFn: 'basic',
+      cell: row => dataGridCellStack(
+        Number.isFinite(row.cost)
+          ? formatCurrency(row.cost, currency)
+          : formatCurrency(vpsTariffMonthlyBurn(row.vps), row.currency),
+        !Number.isFinite(row.cost) ? 'Нет курса' : row.vps.tariffType === 'daily' ? 'за 30 дней' : undefined,
+        'items-end gap-0.5 tabular-nums',
+      ),
+    },
+  ]
 
   return (
-    <PageShell>
-      <PageHeader
-        title="Продления"
-        description="Календарь истечения оплаты VPS"
-        actions={
-          <SelectField
-            value={horizon}
+    <PageShell className="renewals-page">
+      <PageHeader title="Продления" actions={
+        <Button size="sm" variant="outline" disabled={!schedule?.count || isError} onClick={exportCsv}>
+          <DownloadIcon data-icon="inline-start" />
+          <span className="max-[380px]:sr-only">Экспорт </span>CSV
+        </Button>
+      } />
+      <SectionHeading kind="renewals" title="Продления"
+        meta={schedule && !isError && (
+          <>
+            <span>{filters.date
+              ? format(filters.date, 'd MMMM yyyy', { locale: ru })
+              : `По ${format(schedule.end, 'd MMMM yyyy', { locale: ru })} включительно`}</span>
+            <span>В графике <b>{schedule.count} VPS</b></span>
+            <Tooltip>
+              <TooltipTrigger render={<span tabIndex={0} role="status" className="renewal-forecast" />}>
+                Прогноз на месяц <b>{formatCurrency(schedule.total, currency)}</b>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                <span className="grid gap-1 tabular-nums">
+                  <strong>{filters.date
+                    ? format(filters.date, 'd MMMM yyyy', { locale: ru })
+                    : `Сроки по ${format(schedule.end, 'd MMMM yyyy', { locale: ru })}`} · {schedule.count} VPS</strong>
+                  {(['overdue', 'soon', 'later'] as const).map(tone => schedule[tone] > 0 && (
+                    <span key={tone} className="flex justify-between gap-4">
+                      <span>{renewalTones[tone]} · {schedule[tone]} VPS</span>
+                      <b>{formatCurrency(schedule.amounts[tone], currency)}</b>
+                    </span>
+                  ))}
+                </span>
+              </TooltipContent>
+            </Tooltip>
+            {schedule.missingRates > 0 && <span data-health="warning">Без пересчёта <b>{schedule.missingRates} VPS</b></span>}
+          </>
+        )}
+        tools={<>
+          <ToggleGroup
+            size="sm"
+            spacing={1}
+            className="list-status-tabs"
+            value={[horizon]}
+            onValueChange={([value]) => {
+              if (!value) return
+              setHorizon(value)
+              updateFilters({ date: undefined })
+            }}
             aria-label="Горизонт продлений"
-            onValueChange={(v) => setHorizon((v ?? '30') as Horizon)}
-            options={[
-              { value: '7', label: '7 дней' },
-              { value: '30', label: '30 дней' },
-              { value: '90', label: '90 дней' },
-            ]}
-            triggerClassName="w-36"
-          />
-        }
+          >
+            {['7', '30', '90'].map(days => (
+              <ToggleGroupItem key={days} value={days}>{days} дней</ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <Button size="sm" variant="outline" className="renewal-toggle" aria-controls="renewal-calendar"
+            aria-expanded={showCalendar} onClick={() => setShowCalendar(!showCalendar)} disabled={!schedule || isError}>
+            <CalendarDaysIcon data-icon="inline-start" />
+            <span>Календарь</span>
+          </Button>
+        </>}
       />
-
       <QueryState
-        data={snapshot}
+        data={schedule}
         isLoading={isLoading}
         isError={isError}
         error={error}
         onRetry={() => refetch()}
         skeleton={
-          <div className="flex flex-col gap-4">
-            <KpiStatGridSkeleton count={3} />
-            <div className="flex flex-col gap-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-16 w-full rounded-lg" />
-              ))}
-            </div>
+          <div className="renewal-layout">
+            <Skeleton className="h-96" />
+            <Skeleton className="h-80" />
           </div>
         }
-        empty={items.length === 0}
-        emptyTitle="Нет продлений в выбранном периоде"
-        emptyDescription="Активные VPS с расчётной датой оплаты не найдены"
       >
-        {() => (
-          <div className="flex flex-col gap-4">
-            <KpiStatGrid
-              items={[
-                {
-                  label: 'Просрочено',
-                  value: overdueCount,
-                  icon: <AlertTriangleIcon className="size-4" />,
-                  variant: overdueCount > 0 ? 'destructive' : 'default',
-                },
-                {
-                  label: 'В периоде',
-                  value: items.length - overdueCount,
-                  icon: <ServerIcon className="size-4" />,
-                  hint: `за ${horizon} дн`,
-                },
-                {
-                  label: 'Продление на месяц',
-                  value: formatCurrency(renewalCost, baseCurrency),
-                  icon: <CoinsIcon className="size-4" />,
-                  hint: 'Оценка с учётом просроченных',
-                },
-              ]}
-            />
-            {grouped.map(([weekLabel, weekItems]) => (
-              <Frame key={weekLabel} dense spacing="sm">
-                <FrameHeader>
-                  <FrameTitle className="flex items-center gap-2 text-base">
-                    <CalendarIcon className="size-4" />
-                    {weekLabel}
-                  </FrameTitle>
-                </FrameHeader>
-                <FramePanel className="flex flex-col gap-2">
-                  {weekItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2"
-                    >
-                      <div className="flex flex-col gap-0.5">
-                        <Button
-                          variant="link"
-                          className="h-auto justify-start p-0 font-medium"
-                          render={<Link to="/vps/$vpsId" params={{ vpsId: item.id }} />}
-                        >
-                          {item.label}
-                        </Button>
-                        <span className="text-xs text-muted-foreground">{item.sublabel}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {item.overdue ? (
-                          <Badge variant="destructive-light" size="sm" radius="full">
-                            Просрочено
-                          </Badge>
-                        ) : null}
-                        <span className="tabular-nums text-sm">{item.date.toLocaleDateString('ru-RU')}</span>
-                      </div>
-                    </div>
-                  ))}
-                </FramePanel>
-              </Frame>
-            ))}
+        {(plan) => (
+          <div className="renewal-layout" data-open={showCalendar || undefined}>
+            <div className="flex min-w-0 flex-col gap-3">
+              {funding && funding.size > 0 && (
+                <RenewalFunding key={horizon} accounts={funding} horizon={horizon} selected={filters.accountId}
+                  onSelect={accountId => accountId ? setFilters({ accountId }) : updateFilters({ accountId })} />
+              )}
+              {plan.undated.length > 0 && (
+                <details className="text-xs">
+                  <summary className="cursor-pointer">Без срока оплаты · {plan.undated.length} VPS вне прогноза</summary>
+                  <ul className="mt-2 grid gap-2">
+                    {plan.undated.map(v => <li key={v.id}>
+                      <Link className="underline underline-offset-2" to="/vps/$vpsId" params={{ vpsId: v.id }}>{v.dns || v.ip || v.id}</Link>
+                    </li>)}
+                  </ul>
+                </details>
+              )}
+              <ResourcePage
+                columns={columnDefFromDataGrid(columns)}
+                data={plan.rows}
+                getRowId={row => row.vps.id}
+                emptyTitle={filtered ? 'Нет продлений по фильтрам' : 'В этом периоде нет продлений'}
+                emptyDescription={filtered ? 'Измените условия или сбросьте фильтры.' : 'Нет активных VPS с расчётным сроком оплаты в этом периоде.'}
+                emptyAction={filtered && <Button variant="outline" onClick={() => setFilters({})}>Сбросить фильтры</Button>}
+                toolbarExtra={
+                  <ListFiltersBar
+                    tabs={
+                      <CountedLineTabs
+                        className="table-status"
+                        listClassName="list-status-tabs"
+                        tabs={[
+                          { id: 'all', label: 'Все', count: plan.tabCounts.all },
+                          { id: 'overdue', label: renewalTones.overdue, count: plan.tabCounts.overdue },
+                          { id: 'soon', label: renewalTones.soon, count: plan.tabCounts.soon },
+                          { id: 'later', label: renewalTones.later, count: plan.tabCounts.later },
+                        ]}
+                        value={filters.tone ?? 'all'}
+                        onValueChange={tone => updateFilters({ tone: tone === 'all' ? undefined : tone })}
+                      />
+                    }
+                    search={{
+                      name: 'renewals-search', placeholder: 'Сервер, IP, аккаунт…',
+                      value: filters.search ?? '', onChange: search => updateFilters({ search }),
+                    }}
+                    controls={
+                      <InventoryFilters
+                        fields={[
+                          { key: 'providerId', label: 'Хостер', options: (snapshot?.providers ?? []).map(p => ({ value: p.id, label: p.name })) },
+                          { key: 'accountId', label: 'Аккаунт', options: (accounts ?? []).map(a => ({ value: a.id, label: a.name })) },
+                          { key: 'projectId', label: 'Проект', options: [
+                            { value: NO_PROJECT_KEY, label: 'Без проекта' },
+                            ...projects.map(p => ({ value: p.id, label: p.name })),
+                          ] },
+                        ]}
+                        values={{ providerId: filters.providerId, accountId: filters.accountId, projectId: filters.projectId }}
+                        onChange={(key, value) => updateFilters(key === 'providerId'
+                          ? { providerId: value, accountId: undefined }
+                          : { [key]: value })}
+                      />
+                    }
+                    chips={filters.date ? [{
+                      id: 'renewal-date', label: format(filters.date, 'd MMMM yyyy', { locale: ru }),
+                      onRemove: () => updateFilters({ date: undefined }),
+                    }] : undefined}
+                    shown={plan.count}
+                    total={plan.tabCounts.all}
+                    showReset={filtered}
+                    onReset={() => setFilters({})}
+                  />
+                }
+              />
+              {plan.count > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Каждый VPS учтён один раз. Для суточных тарифов берём расход за 30 дней и рассчитываем срок по общему балансу аккаунта.
+                </p>
+              )}
+            </div>
+            <RenewalCalendar schedule={plan} selected={filters.date} onSelect={date => {
+              updateFilters({ date })
+              setShowCalendar(false)
+            }} />
           </div>
         )}
       </QueryState>

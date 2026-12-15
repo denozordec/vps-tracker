@@ -2,51 +2,48 @@ import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import {
-  PlusIcon,
-  CalendarIcon,
-  UserRoundIcon,
-  TagIcon,
-  CoinsIcon,
-  StickyNoteIcon,
-  CreditCardIcon,
-} from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
-import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
-import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack } from '@/components/data-grid-cells'
+import { JournalTable } from '@/components/domain/journal-table'
+import { journalContext, paymentSearch } from '@/lib/finance-journal'
+import { recentRange } from '@/components/domain/journal-filters'
 import { CrudListPage } from '@/components/crud-list-page'
-import { KpiStatGrid } from '@/components/reui-kit'
-import { KpiStatGridSkeleton, TableSkeleton } from '@/components/skeletons'
+import { journalDate } from '@/components/domain/finance-journal'
+import { SectionHeading } from '@/components/section-heading'
+import { TableSkeleton } from '@/components/skeletons'
 import { RowActions } from '@/components/row-actions'
 import { PaymentEditSheet, paymentFormDefaults } from '@/components/domain/payment-edit-sheet'
 import type { PaymentFormValues } from '@/lib/schemas'
 import type { Payment } from '@/types/entities'
-import { localDateKey, paymentTypeLabel, formatCurrency } from '@/lib/format'
-import { accountSelectLabel } from '@/lib/billmanager'
+import { formatCurrency, localDateKey } from '@/lib/format'
+import { calendarDate } from '@/lib/paid-until'
 
 export const Route = createFileRoute('/_auth/payments')({
+  validateSearch: search => paymentSearch.parse(search),
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(snapshotQueryOptions()),
   component: PaymentsPage,
 })
 
 function PaymentsPage() {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const { accounts, providerById, transactionCurrency, transactionValue } = useMemo(
+  const money = useMemo(
     () => transactionAmounts(snapshot, ratesData),
     [snapshot, ratesData],
   )
+  const { transactionCurrency, transactionValue } = money
   const [open, setOpen] = useState(false)
   const [formDefaults, setFormDefaults] = useState<PaymentFormValues>(
-    paymentFormDefaults(null, snapshot?.providerAccounts[0]?.id ?? ''),
+    paymentFormDefaults(null),
   )
 
   const saveMut = useMutation({
@@ -61,7 +58,7 @@ function PaymentsPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
-      toast.success('Платёж сохранён')
+      toast.success('Платёж сохранён', { position: 'bottom-right' })
       setOpen(false)
     },
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
@@ -70,13 +67,18 @@ function PaymentsPage() {
     mutationFn: (id: string) => api.remove<Payment>('payments', id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
-      toast.success('Платёж удалён')
+      toast.success('Платёж удалён', { position: 'bottom-right' })
     },
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
   })
 
   const openCreate = () => {
-    setFormDefaults(paymentFormDefaults(null, snapshot?.providerAccounts[0]?.id ?? ''))
+    const context = journalContext(snapshot, search)
+    setFormDefaults({
+      ...paymentFormDefaults(null), ...context,
+      type: search.kind === 'charges' ? 'monthly_debit' : search.kind === 'direct' ||
+        (context.vpsId && search.kind !== 'topup') ? 'direct_vps_payment' : 'provider_balance_topup',
+    })
     setOpen(true)
   }
   const openEdit = (p: Payment) => {
@@ -95,95 +97,32 @@ function PaymentsPage() {
     setOpen(true)
   }
 
-  const columns: DataGridColumn<Payment>[] = [
-    {
-      key: 'date',
-      header: 'Дата',
-      icon: CalendarIcon,
-      cell: (p) => <span className="tabular-nums">{p.date}</span>,
-    },
-    {
-      key: 'account',
-      header: 'Аккаунт',
-      icon: UserRoundIcon,
-      sortValue: (p) => {
-        const acc = accounts.get(p.providerAccountId)
-        return acc ? accountSelectLabel(acc, providerById) : ''
-      },
-      cell: (p) => {
-        const acc = accounts.get(p.providerAccountId)
-        if (!acc) return '—'
-        const providerName = providerById.get(acc.providerId)?.name ?? '—'
-        return dataGridCellStack(acc.name, providerName)
-      },
-    },
-    {
-      key: 'type',
-      header: 'Тип',
-      icon: TagIcon,
-      cell: (p) => <span>{paymentTypeLabel(p.type)}</span>,
-    },
-    {
-      key: 'amount',
-      sortValue: transactionValue,
-      header: 'Сумма',
-      icon: CoinsIcon,
-      headerClassName: 'text-right',
-      className: 'text-right',
-      cell: (p) => (
-        <span className="tabular-nums font-medium">
-          {formatCurrency(p.amount, transactionCurrency(p))}
-        </span>
-      ),
-    },
-    {
-      key: 'note',
-      header: 'Заметка',
-      icon: StickyNoteIcon,
-      cell: (p) => <span className="text-muted-foreground">{p.note || '—'}</span>,
-    },
-    {
-      key: 'actions',
-      header: '',
-      sortable: false,
-      className: 'w-12 text-right',
-      cell: (p) => (
-        <RowActions
-          onEdit={() => openEdit(p)}
-          onDelete={() => delMut.mutate(p.id)}
-          deleteTitle="Удалить платёж?"
-        />
-      ),
-    },
-  ]
-
-  const sorted = snapshot?.payments ?? []
-  const totalByCurrency: Record<string, number> = {}
-  let totalSum = 0
-  let recentSum = 0
-  let recentCount = 0
-  const now = new Date()
-  const today = localDateKey(now)
-  const cutoff = localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29))
-  for (const p of sorted) {
-    const cur = transactionCurrency(p)
-    totalByCurrency[cur] = (totalByCurrency[cur] ?? 0) + p.amount
-    const amount = transactionValue(p)
-    totalSum += amount
-    if (p.date >= cutoff && p.date.slice(0, 10) <= today) {
-      recentSum += amount
-      recentCount++
-    }
-  }
+  const payments = snapshot?.payments ?? []
+  const { from, to } = recentRange()
+  const recent = payments.filter(p => {
+    const date = calendarDate(p.date)
+    const key = date && localDateKey(date)
+    return key && key >= from && key <= to
+  })
+  const recentSum = recent.reduce((sum, p) => sum + transactionValue(p), 0)
+  const base = settings?.baseCurrency || 'RUB'
 
   return (
     <CrudListPage
       title="Платежи"
       description="Пополнения балансов и прямые платежи за VPS"
+      heading={
+        <SectionHeading kind="payments" title="Платежи" meta={snapshot && !isError && (
+          <>
+            <span>Всего платежей <b>{payments.length}</b></span>
+            <span>За 30 дней <b>{recent.length}</b> · <b>{formatCurrency(recentSum, base)}</b></span>
+          </>
+        )} />
+      }
       actions={
-        <Button onClick={openCreate}>
+        <Button size="sm" onClick={openCreate}>
           <PlusIcon data-icon="inline-start" />
-          Добавить
+          Добавить<span className="max-[380px]:sr-only"> платёж</span>
         </Button>
       }
       data={snapshot}
@@ -191,12 +130,7 @@ function PaymentsPage() {
       isError={isError}
       error={error}
       onRetry={() => refetch()}
-      skeleton={
-        <div className="flex flex-col gap-4">
-          <KpiStatGridSkeleton count={3} />
-          <TableSkeleton />
-        </div>
-      }
+      skeleton={<TableSkeleton />}
       empty={snapshot?.payments.length === 0}
       emptyTitle="Платежей нет"
       emptyDescription="Добавьте первый платёж или дождитесь синхронизации"
@@ -221,52 +155,19 @@ function PaymentsPage() {
         ) : null
       }
     >
-      {(snap) => {
-        const baseCurrency = (snap.settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-        return (
-          <div className="flex flex-col gap-4">
-            <KpiStatGrid
-              items={[
-                {
-                  label: 'Всего платежей',
-                  value: snap.payments.length,
-                  icon: <CreditCardIcon className="size-4" />,
-                },
-                {
-                  label: 'Общая сумма',
-                  value: formatCurrency(totalSum, baseCurrency),
-                  icon: <CoinsIcon className="size-4" />,
-                  hint: baseCurrency,
-                },
-                {
-                  label: 'За 30 дней',
-                  value: recentCount,
-                  icon: <CalendarIcon className="size-4" />,
-                  hint: formatCurrency(recentSum, baseCurrency),
-                },
-              ]}
+      {data => (
+        <JournalTable entries={data.payments} snapshot={data} rates={ratesData} money={money}
+          filters={search} onFilters={next => void navigate({ search: paymentSearch.parse(next), replace: true, resetScroll: false })}
+          actions={p => (
+            <RowActions
+              onEdit={() => openEdit(p)}
+              onDelete={() => delMut.mutate(p.id)}
+              deleteTitle="Удалить платёж?"
+              deleteDescription={`${formatCurrency(p.amount, transactionCurrency(p))} · ${journalDate(p.date)} · ${money.accounts.get(p.providerAccountId)?.name ?? '—'}`}
             />
-            <ResourcePage
-              title="Платежи"
-              description="Журнал платежей"
-              columns={columnDefFromDataGrid(columns)}
-              data={sorted}
-              getRowId={(p) => p.id}
-              virtualization={sorted.length > 200}
-              height={560}
-              footerContent={
-                <div className="flex flex-wrap justify-end gap-6 px-3 py-2 text-sm tabular-nums">
-                  {Object.entries(totalByCurrency).map(([cur, sum]) => (
-                    <span key={cur}>
-                      Итого {cur}: <b className="text-foreground">{formatCurrency(sum, cur)}</b>
-                    </span>
-                  ))}
-                </div>
-              }
-            />
-          </div>
-        )
-      }}
+          )}
+        />
+      )}
     </CrudListPage>
   )
 }

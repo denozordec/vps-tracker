@@ -15,9 +15,9 @@ import {
 export type AccountHealthFlag = 'stale-sync' | 'low-balance' | 'balance-mismatch' | 'no-creds'
 
 export const ACCOUNT_HEALTH_LABELS: Record<AccountHealthFlag, string> = {
-  'stale-sync': 'Устаревший синк',
+  'stale-sync': 'Данные устарели',
   'low-balance': 'Низкий баланс',
-  'balance-mismatch': 'Расхождение ledger',
+  'balance-mismatch': 'Баланс расходится',
   'no-creds': 'Нет API-доступа',
 }
 

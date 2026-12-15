@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
+  CalendarDaysIcon,
   ChevronRightIcon,
   HistoryIcon,
   PencilIcon,
@@ -10,10 +11,9 @@ import {
 } from 'lucide-react'
 
 import { Badge } from '@/components/reui/badge'
-import { Frame, FrameHeader, FramePanel } from '@/components/reui/frame'
+import { Frame, FrameHeader, FramePanel, FrameTitle } from '@/components/reui/frame'
 import {
   Timeline,
-  TimelineContent,
   TimelineHeader,
   TimelineIndicator,
   TimelineItem,
@@ -29,8 +29,7 @@ import {
   diffFieldEntries,
   type AuditEntityLookup,
 } from '@/components/domain/audit-labels'
-import { cn } from '@cfdm/ui/lib/utils'
-import { Button } from '@cfdm/ui/components/button'
+import { localDateKey } from '@/lib/format'
 import {
   Collapsible,
   CollapsibleContent,
@@ -59,12 +58,6 @@ function actionIcon(action: string) {
   return <HistoryIcon aria-hidden />
 }
 
-function dayKey(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 function dayLabel(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
@@ -82,133 +75,64 @@ function timeLabel(iso: string): string {
   return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
-function EntityTargetLink({
-  entity,
-  entityId,
-  title,
-}: {
-  entity: string
-  entityId: string
-  title: string
-}) {
-  if (entity === 'vps') {
-    return (
-      <Button
-        variant="link"
-        className="h-auto max-w-full truncate p-0 text-sm font-medium"
-        title={entityId}
-        render={<Link to="/vps/$vpsId" params={{ vpsId: entityId }} />}
-      >
-        {title}
-      </Button>
-    )
-  }
-  return (
-    <span className="truncate text-sm font-medium" title={entityId}>
+export function AuditObject({ row, lookup }: { row: AuditRow; lookup?: AuditEntityLookup }) {
+  const title = auditEntityTitle(row.entity, row.entityId, row.diff, lookup)
+  return row.entity === 'vps' && lookup?.vps?.has(row.entityId) ? (
+    <Link to="/vps/$vpsId" params={{ vpsId: row.entityId }}
+      className="block truncate font-semibold hover:underline" title={row.entityId}>
       {title}
-    </span>
+    </Link>
+  ) : (
+    <span className="block truncate font-semibold" title={row.entityId}>{title}</span>
   )
 }
 
-function EventRow({
-  row,
-  step,
-  isLast,
-  defaultOpen,
-  entityLookup,
-}: {
+function EventRow({ row, step, defaultOpen, entityLookup }: {
   row: AuditRow
   step: number
-  isLast: boolean
   defaultOpen: boolean
   entityLookup?: AuditEntityLookup
 }) {
-  const [open, setOpen] = useState(defaultOpen)
   const fieldCount = diffFieldEntries(row.diff).length
   const actor = row.actorUserId?.trim() || 'система'
-  const title = auditEntityTitle(row.entity, row.entityId, row.diff, entityLookup)
+  const action = auditActionLabel(row.action)
+  const entity = auditEntityLabel(row.entity)
 
   return (
-    <TimelineItem step={step} className={cn('ms-10', isLast ? 'pb-0' : 'pb-6')}>
-      <TimelineHeader className="flex min-w-0 items-center justify-between gap-2.5">
-        <TimelineSeparator className="bg-border! group-data-[orientation=vertical]/timeline:-left-7 group-data-[orientation=vertical]/timeline:h-[calc(100%-1.5rem-0.5rem)] group-data-[orientation=vertical]/timeline:translate-y-7" />
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <TimelineTitle className="text-sm font-semibold">
-            {auditActionLabel(row.action)}
-          </TimelineTitle>
-          <Badge variant={auditActionBadgeVariant(row.action)} size="sm">
-            {auditEntityLabel(row.entity)}
-          </Badge>
-          <span className="text-muted-foreground text-xs tabular-nums">{timeLabel(row.createdAt)}</span>
-        </div>
-        <TimelineIndicator className="border-border bg-background text-muted-foreground flex size-6 items-center justify-center border shadow-xs group-data-[orientation=vertical]/timeline:-left-7 [&_svg]:size-3.5">
-          {actionIcon(row.action)}
-        </TimelineIndicator>
-      </TimelineHeader>
-
-      <TimelineContent className="mt-2">
-        <Frame stacked dense spacing="sm">
-          <Collapsible open={open} onOpenChange={setOpen} className="group/collapsible">
-            <CollapsibleTrigger type="button" className="flex w-full" aria-label="Детали изменений">
-              <FrameHeader className="flex grow flex-row items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <UserRoundIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
-                  <span className="text-muted-foreground truncate text-sm font-medium">{actor}</span>
-                  <span className="text-muted-foreground text-xs">·</span>
-                  <EntityTargetLink entity={row.entity} entityId={row.entityId} title={title} />
-                  {fieldCount > 0 ? (
-                    <Badge variant="outline" size="xs">
-                      {fieldCount} {fieldCount === 1 ? 'поле' : 'полей'}
-                    </Badge>
-                  ) : null}
-                </div>
-                <ChevronRightIcon
-                  className="text-muted-foreground size-4 shrink-0 transition-transform duration-200 group-data-open/collapsible:rotate-90"
-                  aria-hidden
-                />
-              </FrameHeader>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <FramePanel className="flex flex-col gap-3">
-                <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Сущность</dt>
-                    <dd className="text-sm font-medium">{auditEntityLabel(row.entity)}</dd>
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Объект</dt>
-                    <dd className="min-w-0">
-                      <EntityTargetLink entity={row.entity} entityId={row.entityId} title={title} />
-                    </dd>
-                  </div>
-                  {title !== row.entityId ? (
-                    <div className="flex min-w-0 flex-col gap-0.5 sm:col-span-2">
-                      <dt className="text-muted-foreground text-xs">ID</dt>
-                      <dd className="text-muted-foreground truncate font-mono text-xs" title={row.entityId}>
-                        {row.entityId}
-                      </dd>
-                    </div>
-                  ) : null}
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Актор</dt>
-                    <dd className="truncate text-sm font-medium">{actor}</dd>
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Время</dt>
-                    <dd className="text-sm font-medium tabular-nums">
-                      {new Date(row.createdAt).toLocaleString('ru-RU')}
-                    </dd>
-                  </div>
-                </dl>
-                <div className="border-border flex flex-col gap-2 border-t pt-2.5">
-                  <span className="text-muted-foreground text-xs font-medium">Изменения</span>
-                  <AuditDiff diff={row.diff} />
-                </div>
-              </FramePanel>
-            </CollapsibleContent>
-          </Collapsible>
-        </Frame>
-      </TimelineContent>
+    <TimelineItem step={step}>
+      <TimelineIndicator className="flex items-center justify-center bg-card text-muted-foreground [&_svg]:size-3">
+        {actionIcon(row.action)}
+      </TimelineIndicator>
+      <TimelineSeparator />
+      <Collapsible defaultOpen={defaultOpen} className="group/event">
+        <TimelineHeader className="audit-event">
+          <div className="min-w-0">
+            <TimelineTitle className="text-[13px] leading-snug"><AuditObject row={row} lookup={entityLookup} /></TimelineTitle>
+            <span className="text-xs text-muted-foreground">{entity}</span>
+          </div>
+          <Badge radius="full" variant={auditActionBadgeVariant(row.action)}>{action}</Badge>
+          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <UserRoundIcon className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate" title={actor}>{actor}</span>
+          </span>
+          <time className="tabular-nums text-muted-foreground" dateTime={row.createdAt}
+            title={new Date(row.createdAt).toLocaleString('ru-RU')}>{timeLabel(row.createdAt)}</time>
+          <CollapsibleTrigger type="button" className="flex items-center justify-end gap-2 rounded-md p-1.5 hover:bg-muted"
+            aria-label={`Детали изменений · ${entity} · ${row.entityId} · Полей ${fieldCount}`}>
+            <span className="text-xs text-muted-foreground"><span className="audit-field-label">Поля </span><b className="font-medium text-foreground">{fieldCount}</b></span>
+            <ChevronRightIcon className="size-4 text-muted-foreground group-data-open/event:rotate-90" aria-hidden />
+          </CollapsibleTrigger>
+        </TimelineHeader>
+        <CollapsibleContent>
+          <div className="mt-2 flex flex-wrap gap-x-8 gap-y-2 rounded-lg bg-muted/50 px-3 py-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-xs text-muted-foreground">ID объекта</span>
+              <span className="break-all font-mono text-xs">{row.entityId}</span>
+            </div>
+            <AuditDiff diff={row.diff} className="flex min-w-0 flex-wrap gap-x-8 gap-y-2" />
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </TimelineItem>
   )
 }
@@ -218,7 +142,8 @@ export function AuditTimeline({ rows, entityLookup }: AuditTimelineProps) {
   const days = useMemo(() => {
     const map = new Map<string, { key: string; label: string; events: AuditRow[] }>()
     for (const row of rows) {
-      const key = dayKey(row.createdAt)
+      const date = new Date(row.createdAt)
+      const key = Number.isFinite(date.getTime()) ? localDateKey(date) : row.createdAt
       const existing = map.get(key)
       if (existing) {
         existing.events.push(row)
@@ -230,25 +155,23 @@ export function AuditTimeline({ rows, entityLookup }: AuditTimelineProps) {
   }, [rows])
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-4">
       {days.map((day, dayIndex) => (
-        <div key={day.key} className="flex flex-col gap-4">
-          <h2 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-            {day.label}
-          </h2>
-          <Timeline>
-            {day.events.map((event, index) => (
-              <EventRow
-                key={event.id}
-                row={event}
-                step={index + 1}
-                isLast={index === day.events.length - 1}
-                defaultOpen={dayIndex === 0 && index < 2}
-                entityLookup={entityLookup}
-              />
-            ))}
-          </Timeline>
-        </div>
+        <Frame key={day.key} dense spacing="sm">
+          <FrameHeader className="flex-row items-center gap-2">
+            <CalendarDaysIcon aria-hidden className="size-4 text-muted-foreground" />
+            <FrameTitle className="first-letter:uppercase">{day.label}</FrameTitle>
+            <Badge variant="outline" radius="full">{day.events.length}</Badge>
+          </FrameHeader>
+          <FramePanel>
+            <Timeline defaultValue={0} className="audit-stream">
+              {day.events.map((row, i) => (
+                <EventRow key={row.id} row={row} step={i + 1}
+                  defaultOpen={dayIndex === 0 && i < 2} entityLookup={entityLookup} />
+              ))}
+            </Timeline>
+          </FramePanel>
+        </Frame>
       ))}
     </div>
   )

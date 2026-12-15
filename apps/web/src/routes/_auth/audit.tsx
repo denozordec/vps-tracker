@@ -1,17 +1,19 @@
 import { useMemo } from 'react'
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { HistoryIcon, UserRoundIcon } from 'lucide-react'
+import { ActivityIcon, HistoryIcon, UserRoundIcon, BoxIcon } from 'lucide-react'
 import { z } from 'zod'
 
 import { api } from '@/lib/api-client'
 import { snapshotQueryOptions } from '@/queries/snapshot'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
+import { SectionHeading } from '@/components/section-heading'
+import { dataGridCellStack } from '@/components/data-grid-cells'
 import { QueryState } from '@/components/query-state'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { AuditTimeline, type AuditRow } from '@/components/domain/audit-timeline'
+import { AuditObject, AuditTimeline, type AuditRow } from '@/components/domain/audit-timeline'
 import { AuditViewToggle, type AuditViewMode } from '@/components/domain/audit-view-toggle'
 import {
   ACTION_LABELS,
@@ -26,6 +28,7 @@ import { Button } from '@cfdm/ui/components/button'
 import { Badge } from '@/components/reui/badge'
 import { CountedLineTabs } from '@/components/counted-line-tabs'
 import { TableSkeleton } from '@/components/skeletons'
+import '@/styles/operations.css'
 
 const auditSearchSchema = z.object({
   view: z.enum(['timeline', 'table']).optional(),
@@ -117,77 +120,59 @@ function AuditPage() {
     })
   }
 
+  const objectTitle = (r: AuditRow) => auditEntityTitle(r.entity, r.entityId, r.diff, entityLookup)
+  const actor = (r: AuditRow) => r.actorUserId?.trim() || 'система'
   const columns: DataGridColumn<AuditRow>[] = [
     {
-      key: 'createdAt',
-      header: 'Время',
-      icon: HistoryIcon,
-      sortValue: (r) => r.createdAt,
-      cell: (r) => (
-        <span className="text-muted-foreground tabular-nums">
-          {new Date(r.createdAt).toLocaleString('ru-RU')}
-        </span>
+      key: 'entityId', header: 'Объект', icon: BoxIcon, size: 193,
+      enableHiding: false,
+      sortValue: objectTitle,
+      cell: r => (
+        <div className="min-w-0">
+          <AuditObject row={r} lookup={entityLookup} />
+          <span className="text-xs text-muted-foreground">{auditEntityLabel(r.entity)}</span>
+        </div>
       ),
     },
     {
-      key: 'action',
-      header: 'Действие',
-      cell: (r) => (
-        <Badge variant={auditActionBadgeVariant(r.action)} size="sm">
-          {auditActionLabel(r.action)}
-        </Badge>
-      ),
+      key: 'action', header: 'Действие', icon: ActivityIcon, size: 113,
+      sortValue: r => auditActionLabel(r.action),
+      cell: r => <Badge variant={auditActionBadgeVariant(r.action)} radius="full">
+        {auditActionLabel(r.action)}
+      </Badge>,
     },
     {
-      key: 'entity',
-      header: 'Сущность',
-      cell: (r) => <Badge variant="outline">{auditEntityLabel(r.entity)}</Badge>,
-    },
-    {
-      key: 'entityId',
-      header: 'Объект',
-      sortValue: (r) => auditEntityTitle(r.entity, r.entityId, r.diff, entityLookup),
-      cell: (r) => {
-        const title = auditEntityTitle(r.entity, r.entityId, r.diff, entityLookup)
-        if (r.entity === 'vps') {
-          return (
-            <Button
-              variant="link"
-              className="h-auto max-w-full truncate p-0 text-sm font-medium"
-              title={r.entityId}
-              render={<Link to="/vps/$vpsId" params={{ vpsId: r.entityId }} />}
-            >
-              {title}
-            </Button>
-          )
-        }
-        return (
-          <span className="truncate text-sm font-medium" title={r.entityId}>
-            {title}
-          </span>
-        )
+      key: 'createdAt', header: 'Время', icon: HistoryIcon, size: 124,
+      sortValue: r => r.createdAt,
+      cell: r => {
+        const date = new Date(r.createdAt)
+        return dataGridCellStack(date.toLocaleTimeString('ru-RU'), date.toLocaleDateString('ru-RU'), 'gap-0.5 tabular-nums')
       },
     },
     {
-      key: 'actor',
-      header: 'Актор',
-      icon: UserRoundIcon,
-      sortValue: (r) => r.actorUserId ?? '',
-      cell: (r) => (
-        <span className="text-muted-foreground text-sm">{r.actorUserId?.trim() || 'система'}</span>
-      ),
+      key: 'actor', header: 'Автор', icon: UserRoundIcon, size: 121,
+      sortValue: actor,
+      cell: r => <span className="text-muted-foreground">{actor(r)}</span>,
     },
     {
-      key: 'diff',
-      header: 'Изменения',
-      sortable: false,
-      cell: (r) => (
-        <span className="text-muted-foreground max-w-md truncate text-xs" title={diffPreview(r.diff, 8)}>
-          {diffPreview(r.diff)}
-        </span>
-      ),
+      key: 'diff', header: 'Изменения', size: 260,
+      cell: r => <span className="text-muted-foreground" title={diffPreview(r.diff, 8)}>{diffPreview(r.diff)}</span>,
     },
   ]
+
+  const actionTabs = (
+    <CountedLineTabs
+      className="table-status"
+      listClassName="list-status-tabs"
+      tabs={ACTION_FILTERS.map((option) => ({
+        id: option.value,
+        label: option.label,
+        count: actionCounts[option.value],
+      }))}
+      value={actionFilter}
+      onValueChange={setActionFilter}
+    />
+  )
 
   return (
     <PageShell>
@@ -197,15 +182,13 @@ function AuditPage() {
         actions={<AuditViewToggle view={view} onViewChange={setView} />}
       />
 
-      <CountedLineTabs
-        tabs={ACTION_FILTERS.map((option) => ({
-          id: option.value,
-          label: option.label,
-          count: actionCounts[option.value],
-        }))}
-        value={actionFilter}
-        onValueChange={setActionFilter}
-      />
+      <SectionHeading kind="audit" title="Журнал изменений" meta={data && <>
+        <span>Событий <b>{actionCounts.all}</b></span>
+        {actionFilter !== 'all' && view === 'timeline' && <span>Показано <b>{filtered.length}</b></span>}
+        <span>История ручных правок через API</span>
+      </>} />
+
+      {(view !== 'table' || !filtered.length) && actionTabs}
 
       <QueryState
         data={data}
@@ -216,7 +199,7 @@ function AuditPage() {
         skeleton={<TableSkeleton />}
         empty={!data?.length}
         emptyTitle="Записей нет"
-        emptyDescription="Изменения появятся здесь после CRUD-операций"
+        emptyDescription="Здесь появится история создания, изменения и удаления записей"
       >
         {() => {
           if (filtered.length === 0) {
@@ -232,12 +215,24 @@ function AuditPage() {
 
           if (view === 'table') {
             return (
-              <ResourcePage
+              <ResourcePage<AuditRow>
+                inventory={{
+                  tabs: actionTabs,
+                  placeholder: 'Объект, автор, изменения…',
+                  search: r => [
+                    objectTitle(r), r.entityId, auditEntityLabel(r.entity), auditActionLabel(r.action),
+                    actor(r), diffPreview(r.diff, Infinity), new Date(r.createdAt).toLocaleString('ru-RU'),
+                  ],
+                  facets: [
+                    { label: 'Тип объекта', value: r => auditEntityLabel(r.entity) },
+                    { label: 'Автор', value: actor },
+                  ],
+                }}
+                className="ops-list"
                 columns={columnDefFromDataGrid(columns)}
                 data={filtered}
                 getRowId={(r) => r.id}
                 pageSize={25}
-                dense
               />
             )
           }

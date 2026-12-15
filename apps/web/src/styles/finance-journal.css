@@ -1,0 +1,30 @@
+.finance-journal .journal-operation {
+  max-width: 100%;
+  min-height: 28px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.finance-journal .journal-operation:hover .font-medium { text-decoration: underline; text-underline-offset: 3px; }
+.finance-journal .journal-operation:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.transaction-facts {
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: 13px;
+}
+.transaction-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding-block: 7px;
+}
+.transaction-facts > div + div { border-top: 1px solid var(--border); }
+.transaction-facts dt { color: var(--muted-foreground); }
+.transaction-facts dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.journal-account { display: flex; flex-direction: column; gap: 1px; }
+.finance-journal time { color: var(--muted-foreground); font-size: 12px; }
+.finance-journal tbody td { white-space: normal; overflow-wrap: anywhere; }
+.finance-journal .journal-note { color:var(--muted-foreground); font-size:12px; }
+.finance-journal th.text-right > div { justify-content:flex-end; }

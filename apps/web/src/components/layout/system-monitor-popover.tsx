@@ -1,3 +1,4 @@
+import { DataHint } from '@/components/data-hint'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowRight } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
@@ -53,15 +54,15 @@ export function SystemMonitorPopover() {
   const checks: MonitorCheck[] = [
     {
       id: 'sync',
-      label: 'Синк',
-      value: failedSyncCount > 0 ? String(failedSyncCount) : staleSync ? 'устарел' : 'OK',
+      label: 'Синхронизация',
+      value: failedSyncCount > 0 ? String(failedSyncCount) : staleSync ? 'давно' : 'OK',
       percent: failedSyncCount > 0 || staleSync ? 35 : 100,
       tone: failedSyncCount > 0 ? 'er' : staleSync ? 'wn' : 'ok',
-      title: failedSyncCount > 0 ? 'Ошибка синхронизации' : 'Синк давно не выполнялся',
+      title: failedSyncCount > 0 ? 'Ошибка синхронизации' : 'Данные устарели',
       text:
         failedSyncCount > 0
-          ? `${failedSyncCount} акк. с ошибкой последнего синка`
-          : `Нет успешного синка за ${STALE_SYNC_HOURS} ч`,
+          ? `${failedSyncCount} акк. с ошибкой синхронизации`
+          : staleSync ? `Нет успешных обновлений за ${STALE_SYNC_HOURS} ч` : 'Синхронизация актуальна',
       to: '/sync-journal',
     },
     {
@@ -71,7 +72,7 @@ export function SystemMonitorPopover() {
       percent: Math.min(100, failedNotifications * 15),
       tone: failedNotifications > 0 ? 'wn' : 'ok',
       title: 'Уведомления не доставлены',
-      text: `${failedNotifications} за 24 ч — проверьте Telegram / webhook`,
+      text: failedNotifications ? `${failedNotifications} за 24 ч — проверьте Telegram / webhook` : 'За 24 ч ошибок доставки нет',
       to: '/settings/notifications',
     },
     {
@@ -81,7 +82,7 @@ export function SystemMonitorPopover() {
       percent: runwayDays == null ? 0 : Math.min(100, Math.round((runwayDays / 30) * 100)),
       tone: runwayLow || lowBalance ? 'wn' : 'ok',
       title: lowBalance ? 'Низкий баланс аккаунта' : 'Мало денег у хостера',
-      text: runwayDays != null ? `Хватит примерно на ${runwayDays} дн` : 'Баланс ниже порога',
+      text: runwayDays != null ? `Хватит примерно на ${runwayDays} дн` : lowBalance ? 'Баланс ниже порога' : 'Нет прогноза по балансу',
       to: '/accounts',
     },
     {
@@ -91,7 +92,7 @@ export function SystemMonitorPopover() {
       percent: monitored ? Math.round(((monitored - downCount) / monitored) * 100) : 100,
       tone: downCount > 0 ? 'er' : 'ok',
       title: 'VPS недоступны',
-      text: `${downCount} не отвечают на uptime-проверку`,
+      text: monitored ? `Доступно ${monitored - downCount} из ${monitored} VPS под наблюдением` : 'Нет VPS под наблюдением',
       to: '/vps',
     },
   ]
@@ -143,13 +144,7 @@ export function SystemMonitorPopover() {
         </span>
         {alert ? (
           <>
-            <span className="hidden items-center gap-1.5 text-sm tabular-nums min-[1240px]:inline-flex">
-              <span className="bg-destructive size-1.5 rounded-full" aria-hidden />
-              {errors}
-              <span className="bg-warning size-1.5 rounded-full" aria-hidden />
-              {warnings}
-            </span>
-            <span className="bg-destructive hidden size-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[11px] font-semibold text-white min-[760px]:inline-flex min-[1240px]:hidden">
+            <span className="bg-destructive hidden size-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-xs font-semibold text-white min-[760px]:inline-flex">
               {problems.length}
             </span>
             <span
@@ -209,22 +204,24 @@ export function SystemMonitorPopover() {
         ) : null}
         <div className="grid grid-cols-2 gap-1.5">
           {checks.map((c) => (
-            <div key={c.id} className="bg-muted/55 flex min-w-0 flex-col gap-1.5 rounded-lg px-3 py-2.5">
-              <span className="text-muted-foreground text-xs leading-snug">{c.label}</span>
-              <b className={cn('text-base font-semibold whitespace-nowrap tabular-nums', TONE_TEXT[c.tone])}>
-                {c.value}
-              </b>
-              <div className="bg-muted-foreground/25 mt-auto h-[3px] overflow-hidden rounded-full">
-                <i className={cn('block h-full rounded-full', TONE_BG[c.tone])} style={{ width: `${c.percent}%` }} />
+            <DataHint key={c.id} tip={c.text}>
+              <div tabIndex={0} className="bg-muted/55 hover:bg-muted focus-visible:bg-muted hover:ring-1 hover:ring-ring/50 flex min-w-0 flex-col gap-1.5 rounded-lg px-3 py-2.5">
+                <span className="text-muted-foreground text-xs leading-snug">{c.label}</span>
+                <b className={cn('text-base font-semibold whitespace-nowrap tabular-nums', TONE_TEXT[c.tone])}>
+                  {c.value}
+                </b>
+                <div className="bg-muted-foreground/25 mt-auto h-[3px] overflow-hidden rounded-full">
+                  <i className={cn('block h-full rounded-full', TONE_BG[c.tone])} style={{ width: `${c.percent}%` }} />
+                </div>
               </div>
-            </div>
+            </DataHint>
           ))}
         </div>
         <Link
           to="/sync-journal"
           className="text-muted-foreground hover:text-foreground flex items-center justify-between px-1.5 pt-1 pb-0.5 text-sm transition-colors"
         >
-          Журнал синка
+          Журнал синхронизации
           <ArrowRight className="size-3.5" aria-hidden />
         </Link>
       </PopoverContent>

@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCwIcon } from 'lucide-react'
 
 import { SettingRow } from '@/components/setting-row'
+import { SettingsSave } from '@/components/reui-kit/settings-shell'
 import { LoadingButton } from '@/components/loading-button'
 import { FieldGroup } from '@cfdm/ui/components/field'
 import { Input } from '@cfdm/ui/components/input'
@@ -101,13 +102,15 @@ export function CfdmIntegrationForm({
 
   return (
     <form
+      id="settings-form"
       className="flex flex-col gap-0"
       onSubmit={(e) => void form.handleSubmit(handleSubmit)(e)}
     >
+      <SettingsSave dirty={form.formState.isDirty} loading={Boolean(isSaving)} />
       <FieldGroup className="gap-0">
         <SettingRow
-          title="Принимать синхронизацию"
-          description="Вкл.: push от CFDM + авто-pull доменов каждые 15 мин (нужны URL и токен)"
+          title="Автоматическая синхронизация"
+          description="Принимать изменения из CFDM и обновлять домены каждые 15 минут"
         >
           <Controller
             control={form.control}
@@ -116,22 +119,21 @@ export function CfdmIntegrationForm({
               <Switch
                 checked={Boolean(field.value)}
                 onCheckedChange={field.onChange}
-                aria-label="Принимать синхронизацию"
+                aria-label="Автоматическая синхронизация"
               />
             )}
           />
         </SettingRow>
         <SettingRow
-          title="URL API CFDM"
+          title="Адрес API"
           description={
             hasSavedUrl
-              ? `Сохранён: ${savedUrl}`
+              ? undefined
               : switcherUrl
-                ? `Не сохранён в БД. Подставлен URL из App Switcher — нажмите «Сохранить интеграцию»`
-                : 'Укажите продовый URL API CFDM и сохраните'
+                ? 'Адрес из меню приложений. Сохраните его для подключения.'
+                : 'Укажите адрес API CFDM и сохраните его'
           }
           labelFor="cfdm-api-url"
-          stacked
         >
           <Input
             id="cfdm-api-url"
@@ -141,24 +143,24 @@ export function CfdmIntegrationForm({
           />
         </SettingRow>
         <SettingRow
-          title="Integration token"
+          title="Токен интеграции"
           description={
             hasSavedToken
-              ? 'Токен сохранён — введите новый только для замены'
-              : 'Сгенерируйте или вставьте токен, затем сохраните'
+              ? 'Токен уже сохранён'
+              : 'Токен не задан'
           }
           labelFor="integration-token"
           stacked
         >
-          <div className="flex w-full flex-col gap-2 sm:flex-row">
+          <div className="flex w-full flex-wrap gap-2">
             <Input
               id="integration-token"
               type="password"
               autoComplete="new-password"
-              className="min-w-0 flex-1"
+              className="min-w-0 flex-[1_1_12rem]"
               placeholder={
                 hasSavedToken
-                  ? 'Токен сохранён — введите новый для замены'
+                  ? 'Новый токен для замены'
                   : 'Сгенерируйте или вставьте токен'
               }
               {...form.register('integrationToken')}
@@ -180,11 +182,11 @@ export function CfdmIntegrationForm({
           </div>
         </SettingRow>
         <SettingRow
-          title="Синхронизация"
+          title="Ручное обновление"
           description={
             settings?.integrationLastSyncAt
-              ? `Последний sync: ${new Date(settings.integrationLastSyncAt).toLocaleString('ru-RU')} · авто каждые 15 мин`
-              : 'Авто каждые 15 мин при включённой интеграции; кнопка — ручной pull'
+              ? `Последний запуск · ${new Date(settings.integrationLastSyncAt).toLocaleString('ru-RU')}`
+              : 'Обновлений ещё не было'
           }
           last
         >
@@ -199,15 +201,15 @@ export function CfdmIntegrationForm({
                 ? `Синхронизировать с ${savedUrl}`
                 : !hasSavedUrl
                   ? 'Сначала сохраните URL API CFDM'
-                  : 'Сначала сохраните integration token'
+                  : 'Сначала сохраните токен интеграции'
             }
             onClick={() => {
               if (!hasSavedUrl) {
-                toast.error('Сначала сохраните URL API CFDM (кнопка «Сохранить интеграцию»)')
+                toast.error('Сначала сохраните адрес API CFDM')
                 return
               }
               if (!hasSavedToken) {
-                toast.error('Сначала сохраните integration token')
+                toast.error('Сначала сохраните токен интеграции')
                 return
               }
               syncMut.mutate()
@@ -218,15 +220,6 @@ export function CfdmIntegrationForm({
           </LoadingButton>
         </SettingRow>
       </FieldGroup>
-      <div className="flex justify-end border-t px-5 py-3">
-        <LoadingButton
-          type="submit"
-          loading={isSaving}
-          disabled={!form.formState.isDirty}
-        >
-          Сохранить интеграцию
-        </LoadingButton>
-      </div>
     </form>
   )
 }

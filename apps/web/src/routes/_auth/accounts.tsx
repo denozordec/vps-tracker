@@ -1,3 +1,4 @@
+import { DataHint } from '@/components/data-hint'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -7,6 +8,7 @@ import {
   UserRoundIcon,
   KeyRoundIcon,
   PlugIcon,
+  UnplugIcon,
   ReceiptIcon,
   WalletIcon,
   ActivityIcon,
@@ -21,9 +23,13 @@ import { snapshotQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
 import { Badge } from '@/components/reui/badge'
-import { ResourcePage, columnDefFromDataGrid, KpiStatGrid } from '@/components/reui-kit'
+import { StatusBadge } from '@/components/status-badge'
+import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack, DataGridNameCell } from '@/components/data-grid-cells'
+import { dataGridCellStack } from '@/components/data-grid-cells'
+import { TruncatedText } from '@/components/truncated-text'
+import { SectionHeading } from '@/components/section-heading'
+import '@/styles/hosting-lists.css'
 import { CrudListPage } from '@/components/crud-list-page'
 import { RowActions } from '@/components/row-actions'
 import { HealthModeBanner } from '@/components/health-mode-banner'
@@ -45,7 +51,6 @@ import {
   applyAccountFilters,
   buildDefaultAccountFilters,
   hasActiveAccountFilters,
-  matchesAccountFilterPreset,
   type AccountFiltersState,
 } from '@/components/account-filters'
 import { AccountFiltersToolbar } from '@/components/account-filters-toolbar'
@@ -56,12 +61,12 @@ const accountsSearchSchema = z.object({
 
 const HEALTH_BADGE_VARIANT: Record<
   AccountHealthFlag,
-  'warning-light' | 'destructive-light' | 'outline'
+  'warning-light' | 'destructive-light'
 > = {
   'stale-sync': 'warning-light',
   'low-balance': 'destructive-light',
   'balance-mismatch': 'warning-light',
-  'no-creds': 'outline',
+  'no-creds': 'warning-light',
 }
 
 export const Route = createFileRoute('/_auth/accounts')({
@@ -89,6 +94,7 @@ function AccountsPage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const [open, setOpen] = useState(false)
+  const [visibility, setVisibility] = useState<Record<string, boolean>>({ login: false, sync: false })
   const [filters, setFilters] = useState<AccountFiltersState>(buildDefaultAccountFilters())
   const [formDefaults, setFormDefaults] = useState<ProviderAccountFormValues>(
     providerAccountFormDefaults(null, snapshot?.providers[0]?.id ?? ''),
@@ -126,9 +132,9 @@ function AccountsPage() {
       if (synced?.vpsCount != null) parts.push(`VPS ${synced.vpsCount}`)
       if (synced?.paymentsCount) parts.push(`платежи ${synced.paymentsCount}`)
       if (synced?.tariffsCount) parts.push(`тарифы ${synced.tariffsCount}`)
-      toast.success(parts.length ? `Синк: ${parts.join(', ')}` : 'Синк завершён')
+      toast.success(parts.length ? `Обновлено · ${parts.join(', ')}` : 'Синхронизация завершена')
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка синка'),
+    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка синхронизации'),
   })
   const syncAllMut = useMutation({
     mutationFn: async () => {
@@ -142,7 +148,7 @@ function AccountsPage() {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
       toast.success('Синхронизация всех аккаунтов завершена')
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка синка'),
+    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка синхронизации'),
   })
 
   const openCreate = () => {
@@ -186,98 +192,104 @@ function AccountsPage() {
     return map
   }, [snapshot?.vps])
 
-  const filteredAccounts = useMemo(() => {
+  const { filteredAccounts, counts } = useMemo(() => {
     const accounts = snapshot?.providerAccounts ?? []
-    const result = health === 'stale-sync' || health === 'balance-mismatch' || health === 'low-balance'
+    const scope = health === 'stale-sync' || health === 'balance-mismatch' || health === 'low-balance'
       ? accounts.filter((a) => healthCtx.get(a.id)?.includes(health))
       : accounts
-    return applyAccountFilters(result, filters, snapshot?.providers ?? [], healthCtx)
+    const matching = (changes: Partial<AccountFiltersState>) =>
+      applyAccountFilters(scope, { ...filters, ...changes }, snapshot?.providers ?? [], healthCtx)
+    return {
+      filteredAccounts: matching({}),
+      counts: {
+        all: matching({ syncableOnly: false, issuesOnly: false, lowBalanceOnly: false }).length,
+        syncableOnly: matching({ syncableOnly: true }).length,
+        issuesOnly: matching({ issuesOnly: true }).length,
+        lowBalanceOnly: matching({ lowBalanceOnly: true }).length,
+      },
+    }
   }, [snapshot, health, filters, healthCtx])
 
-  const summaryCards = useMemo(() => {
-    if (!snapshot) return []
-    const accounts = snapshot.providerAccounts
-    const flags = [...healthCtx.values()]
-    const issuesCount = flags.filter((f) => f.length > 0).length
-    const lowBalanceCount = flags.filter((f) => f.includes('low-balance')).length
-    const defaultFilters = buildDefaultAccountFilters()
-    return [
-      {
-        id: 'all',
-        label: 'Всего аккаунтов',
-        value: accounts.length,
-        icon: <UserRoundIcon className="size-4" />,
-        iconClassName: 'text-muted-foreground',
-        active: !health && !hasActiveAccountFilters(filters),
-        onClick: () => setFilters(defaultFilters),
-      },
-      {
-        id: 'syncable',
-        label: 'Готовы к синку',
-        value: syncableCount,
-        icon: <RefreshCwIcon className="size-4" />,
-        iconClassName: 'text-info',
-        active: matchesAccountFilterPreset(filters, { syncableOnly: true }),
-        onClick: () => setFilters({ ...defaultFilters, syncableOnly: true }),
-      },
-      {
-        id: 'issues',
-        label: 'С проблемами',
-        value: issuesCount,
-        icon: <ActivityIcon className="size-4" />,
-        iconClassName: 'text-warning',
-        variant: issuesCount ? ('warning' as const) : ('default' as const),
-        active: matchesAccountFilterPreset(filters, { issuesOnly: true }),
-        onClick: () => setFilters({ ...defaultFilters, issuesOnly: true }),
-      },
-      {
-        id: 'low-balance',
-        label: 'Низкий баланс',
-        value: lowBalanceCount,
-        icon: <WalletIcon className="size-4" />,
-        iconClassName: 'text-destructive',
-        variant: lowBalanceCount ? ('destructive' as const) : ('default' as const),
-        active: matchesAccountFilterPreset(filters, { lowBalanceOnly: true }),
-        onClick: () => setFilters({ ...defaultFilters, lowBalanceOnly: true }),
-      },
-    ]
-  }, [snapshot, syncableCount, healthCtx, filters, health])
-
+  const issues = filteredAccounts.filter(a => healthCtx.get(a.id)?.length).length
   const columns: DataGridColumn<ProviderAccount>[] = [
     {
       key: 'name',
+      size: 184,
       header: 'Аккаунт',
       icon: UserRoundIcon,
+      className: 'hosting-name',
       cell: (a) => (
-        <DataGridNameCell
-          icon={UserRoundIcon}
-          title={a.name}
-          subtitle={providerById.get(a.providerId)?.name ?? '—'}
-        />
+        <div className="grid gap-0.5">
+          <TruncatedText className="font-medium">{a.name}</TruncatedText>
+          {visibility.login === false && (
+            <TruncatedText className="text-xs text-muted-foreground">{a.apiLogin ?? a.login ?? '—'}</TruncatedText>
+          )}
+        </div>
       ),
     },
     {
       key: 'login',
+      size: 170,
       header: 'Логин',
       icon: KeyRoundIcon,
+      className: 'account-login',
+      sortValue: (a) => a.apiLogin ?? a.login ?? '',
       cell: (a) => (
-        <span className="text-muted-foreground">{a.apiLogin ?? a.login ?? '—'}</span>
+        <TruncatedText className="block text-xs text-muted-foreground">{a.apiLogin ?? a.login ?? '—'}</TruncatedText>
       ),
     },
     {
+      key: 'creds',
+      size: 154,
+      header: 'Хостер · API',
+      icon: PlugIcon,
+      className: 'hosting-api',
+      sortValue: (a) => Number(Boolean(a.apiCredentialsSet)),
+      cell: (a) => {
+        const Icon = a.apiCredentialsSet ? PlugIcon : UnplugIcon
+        const label = a.apiCredentialsSet ? 'Данные для доступа к API сохранены' : 'Данные для доступа к API не заданы'
+        return (
+          <div className="grid gap-0.5">
+            <div className="flex items-center gap-1">
+              <TruncatedText>{providerById.get(a.providerId)?.name ?? '—'}</TruncatedText>
+              <DataHint tip={label}>
+                <span className="shrink-0 text-muted-foreground">
+                  <Icon className="size-3.5" role="img" aria-label={label} />
+                </span>
+              </DataHint>
+            </div>
+            {visibility.sync === false && (
+              <span className="text-xs text-muted-foreground">{formatRelativeTime(a.lastOkSyncAt)}</span>
+            )}
+          </div>
+        )
+      },
+    },
+    {
+      key: 'sync',
+      size: 116,
+      header: 'Обновлено',
+      icon: ClockIcon,
+      className: 'account-sync',
+      sortValue: (a) => a.lastOkSyncAt ? Date.parse(a.lastOkSyncAt) : 0,
+      cell: (a) => <span className="text-xs text-muted-foreground">{formatRelativeTime(a.lastOkSyncAt)}</span>,
+    },
+    {
       key: 'health',
+      size: 144,
       header: 'Статус',
       icon: ActivityIcon,
       sortable: false,
+      className: 'account-health',
       cell: (a) => {
         const flags = healthCtx.get(a.id) ?? []
         if (!flags.length) {
-          return <Badge variant="success-light" size="sm" radius="full">OK</Badge>
+          return <StatusBadge status="ok" label="В норме" />
         }
         return (
           <div className="flex flex-wrap gap-1">
             {flags.map((flag) => (
-              <Badge key={flag} variant={HEALTH_BADGE_VARIANT[flag]} size="sm" radius="full">
+              <Badge key={flag} variant={HEALTH_BADGE_VARIANT[flag]}>
                 {ACCOUNT_HEALTH_LABELS[flag]}
               </Badge>
             ))}
@@ -286,56 +298,40 @@ function AccountsPage() {
       },
     },
     {
-      key: 'creds',
-      header: 'API-доступ',
-      icon: PlugIcon,
-      cell: (a) => (
-        <Badge variant={a.apiCredentialsSet ? 'success-light' : 'outline'} size="sm" radius="full">
-          {a.apiCredentialsSet ? 'установлены' : 'нет'}
-        </Badge>
-      ),
-    },
-    {
       key: 'mode',
+      size: 106,
       header: 'Биллинг',
       icon: ReceiptIcon,
-      cell: (a) => <span>{billingModeLabel(a.billingMode ?? 'monthly')}</span>,
+      className: 'account-billing',
+      sortValue: (a) => a.billingMode ?? 'monthly',
+      cell: (a) => <span className="text-xs text-muted-foreground">{billingModeLabel(a.billingMode ?? 'monthly')}</span>,
     },
     {
       key: 'vps',
+      size: 62,
       header: 'VPS',
       icon: ServerIcon,
-      headerClassName: 'text-right',
-      className: 'text-right tabular-nums',
+      className: 'hosting-servers tabular-nums',
       sortValue: (a) => vpsCountByAccount.get(a.id) ?? 0,
-      cell: (a) => {
-        const count = vpsCountByAccount.get(a.id) ?? 0
-        return count ? <Badge variant="secondary" size="sm" radius="full">{count}</Badge> : <span className="text-muted-foreground">0</span>
-      },
-    },
-    {
-      key: 'sync',
-      header: 'Последний синк',
-      icon: ClockIcon,
-      sortValue: (a) => a.lastOkSyncAt ? Date.parse(a.lastOkSyncAt) : 0,
-      cell: (a) => <span className="text-muted-foreground">{formatRelativeTime(a.lastOkSyncAt)}</span>,
+      cell: (a) => vpsCountByAccount.get(a.id) ?? 0,
     },
     {
       key: 'balance',
-      header: 'Баланс (API)',
+      size: 136,
+      header: 'Баланс',
       icon: WalletIcon,
-      headerClassName: 'text-right',
-      className: 'text-right',
+      headerClassName: 'hosting-money-title',
+      className: 'hosting-money text-right tabular-nums',
       sortValue: (a) => accountBalanceApi(a) ?? 0,
       cell: (a) => {
         const provider = providerById.get(a.providerId)
         const balance = accountBalanceApi(a)
         if (balance == null) return <span className="text-muted-foreground">—</span>
-        const cur = effectiveAccountBalanceCurrency(a, provider)
-        const ext = a as ProviderAccount & { enoughmoneyto?: string }
+        const cur = a.balance_currency?.trim() || a.balanceCurrency?.trim() || effectiveAccountBalanceCurrency(a, provider)
         return dataGridCellStack(
           formatCurrency(balance, cur),
-          ext.enoughmoneyto ? `до ${ext.enoughmoneyto}` : undefined,
+          a.enoughmoneyto ? `до ${a.enoughmoneyto}` : undefined,
+          healthCtx.get(a.id)?.includes('low-balance') ? 'gap-0.5 text-destructive' : 'gap-0.5',
         )
       },
     },
@@ -343,7 +339,8 @@ function AccountsPage() {
       key: 'actions',
       header: '',
       sortable: false,
-      className: 'w-12 text-right',
+      size: 48,
+      className: 'hosting-actions text-right',
       cell: (a) => {
         const provider = providerById.get(a.providerId)
         const canSync = accountBillmanagerUiReady(a, provider)
@@ -375,17 +372,25 @@ function AccountsPage() {
     <CrudListPage
       title="Аккаунты хостеров"
       description="Аккаунты провайдеров с API-доступом"
+      heading={
+        <SectionHeading kind="accounts" title="Аккаунты хостеров"
+          meta={snapshot && <>
+            <span data-health="up">В норме <b>{filteredAccounts.length - issues}</b></span>
+            <span data-health={issues ? 'warning' : undefined}>С проблемами <b>{issues}</b></span>
+          </>}
+        />
+      }
       actions={
         <div className="flex flex-wrap gap-2">
           {syncableCount > 0 ? (
             <Button variant="outline" disabled={syncAllMut.isPending} onClick={() => syncAllMut.mutate()}>
               <RefreshCwIcon data-icon="inline-start" />
-              Синхронизировать все
+              <span className="action-label">Синхронизировать все</span>
             </Button>
           ) : null}
           <Button onClick={openCreate}>
             <PlusIcon data-icon="inline-start" />
-            Добавить
+            <span className="max-[420px]:sr-only">Добавить</span>
           </Button>
         </div>
       }
@@ -417,24 +422,23 @@ function AccountsPage() {
         ) : null
       }
     >
-      {() => (
-        <div className="flex flex-col gap-4">
-          {snapshot ? <KpiStatGrid items={summaryCards} /> : null}
+      {(data) => (
+        <div className="flex min-w-0 flex-col gap-3">
           {health ? <HealthModeBanner health={health} exitTo="/accounts" /> : null}
           <ResourcePage
-            title="Аккаунты"
-            description="Поиск по названию и логину"
             toolbarExtra={
-              snapshot ? (
-                <AccountFiltersToolbar
-                  filters={filters}
-                  onChange={setFilters}
-                  providers={snapshot.providers}
-                  shownCount={filteredAccounts.length}
-                  totalCount={snapshot.providerAccounts.length}
-                />
-              ) : undefined
+              <AccountFiltersToolbar
+                filters={filters}
+                onChange={setFilters}
+                providers={data.providers}
+                counts={counts}
+                shownCount={filteredAccounts.length}
+                totalCount={data.providerAccounts.length}
+              />
             }
+            className="hosting-list accounts-grid"
+            columnVisibility={visibility}
+            onColumnVisibilityChange={setVisibility}
             columns={columnDefFromDataGrid(columns)}
             data={filteredAccounts}
             getRowId={(a) => a.id}

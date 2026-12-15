@@ -9,29 +9,25 @@ interface OpsDashboardProps {
   title?: string
   description?: string
   kpiCards: OpsKpiCard[]
-  /** Alert between the page header and KPI (design order: title → banner → KPI → tabs). */
-  banner?: ReactNode
-  /** Page body after KPI — design «VPS-Tracker»: line tabs (Проблемы / Последние VPS / Аккаунты). */
+  actions?: ReactNode
+  heading?: ReactNode
   children: ReactNode
   isLoading?: boolean
 }
 
 const rootClassName =
-  'text-foreground @container flex w-full flex-col gap-4 md:gap-6'
+  'text-foreground @container flex min-w-0 w-full flex-col gap-5'
 
 function OpsDashboardSkeleton() {
   return (
     <div className={rootClassName}>
-      <header className="px-1">
-        <Skeleton className="h-7 w-56" />
-        <Skeleton className="mt-2 h-4 w-80 max-w-full" />
-      </header>
+      <Skeleton className="h-10 w-80 max-w-full" />
+      <Skeleton className="h-72 w-full" />
       <KpiStatGrid cards={[]} isLoading skeletonCount={4} />
       <div className="grid w-full gap-2 lg:grid-cols-2">
         <Skeleton className="h-64 w-full rounded-xl" />
         <Skeleton className="h-64 w-full rounded-xl" />
       </div>
-      <Skeleton className="h-48 w-full rounded-xl" />
     </div>
   )
 }
@@ -40,7 +36,8 @@ export function OpsDashboard({
   title = 'Панель управления',
   description = 'Обзор VPS, платежей, тарифов и синхронизации',
   kpiCards,
-  banner,
+  actions,
+  heading,
   children,
   isLoading = false,
 }: OpsDashboardProps) {
@@ -50,15 +47,13 @@ export function OpsDashboard({
 
   return (
     <div className={rootClassName}>
-      <PageHeader title={title} description={description} />
-
-      {banner}
+      <PageHeader title={title} description={description} actions={actions} />
+      {heading}
+      {children}
 
       <section aria-label="Ключевые метрики">
-        <KpiStatGrid cards={kpiCards} skeletonCount={4} />
+        <KpiStatGrid cards={kpiCards} />
       </section>
-
-      {children}
     </div>
   )
 }

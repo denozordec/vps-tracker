@@ -12,13 +12,12 @@ import { IPREGION_STATUS_LABELS, formatCheckedAt } from './types'
 
 const STATUS_VARIANT: Record<
   string,
-  'success-light' | 'outline' | 'destructive-outline' | 'warning-light' | 'warning-outline'
+  'success-light' | 'outline' | 'destructive-light' | 'warning-light'
 > = {
   ok: 'success-light',
-  na: 'outline',
-  denied: 'destructive-outline',
+  denied: 'destructive-light',
   rate_limit: 'warning-light',
-  server_error: 'warning-outline',
+  server_error: 'warning-light',
 }
 
 function countryLabel(code: string | null | undefined): string {
@@ -81,8 +80,10 @@ export function CountryMatrixCell({
     .filter(Boolean)
     .join(' · ')
 
-  const badge = (
-    <Badge variant={variant} size="sm" radius="full" aria-label={tip} className="gap-1 tabular-nums">
+  const badge = !status || status === 'na' ? (
+    <span className="text-xs text-muted-foreground">{display}</span>
+  ) : (
+    <Badge variant={variant} radius="full" aria-label={tip} className="gap-1 tabular-nums">
       {status === 'ok' && badgeIso ? <CountryFlag code={badgeIso} className="size-3.5" /> : null}
       {display}
     </Badge>
@@ -94,7 +95,7 @@ export function CountryMatrixCell({
         render={
           <button
             type="button"
-            className="inline-flex"
+            aria-label={tip}
             onClick={(event) => {
               if (!onSelect) return
               event.stopPropagation()

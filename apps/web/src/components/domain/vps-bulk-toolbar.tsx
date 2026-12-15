@@ -27,21 +27,21 @@ export function VpsBulkToolbar({
   if (selectedCount === 0) return null
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
-      <span className="text-sm font-medium tabular-nums">Выбрано: {selectedCount}</span>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => onSetStatus('active')}>
+    <div className="inventory-bulk flex flex-wrap items-center gap-2 rounded-xl border border-chart-1/20 bg-chart-1/5 px-3 py-2">
+      <span className="text-[13px] font-medium tabular-nums">Выбрано: {selectedCount}</span>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSetStatus('active')}>
         <PlayIcon data-icon="inline-start" />
         {vpsStatusLabel('active')}
       </Button>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => onSetStatus('paused')}>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSetStatus('paused')}>
         <PauseIcon data-icon="inline-start" />
         {vpsStatusLabel('paused')}
       </Button>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => onSetStatus('archived')}>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSetStatus('archived')}>
         <ArchiveIcon data-icon="inline-start" />
         {vpsStatusLabel('archived')}
       </Button>
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 sm:ml-auto">
         <SelectField
           placeholder="Проект…"
           aria-label="Проект для массового назначения"

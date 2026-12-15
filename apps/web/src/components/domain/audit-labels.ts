@@ -8,6 +8,17 @@ export const AUDIT_ENTITY_LABELS: Record<string, string> = {
   serverProject: 'Проект',
 }
 
+export const AUDIT_FIELD_LABELS: Record<string, string> = {
+  monitoringEnabled: 'Мониторинг',
+  balanceAlertBelow: 'Порог баланса',
+  amount: 'Сумма',
+  currency: 'Валюта',
+  name: 'Название',
+  status: 'Статус',
+  syncIntervalMinutes: 'Интервал синхронизации, мин',
+  dns: 'DNS',
+}
+
 export const ACTION_LABELS: Record<string, string> = {
   create: 'Создание',
   update: 'Изменение',
@@ -40,7 +51,8 @@ export function auditActionBadgeVariant(action: string): AuditActionBadgeVariant
 export function formatDiffValue(value: unknown): string {
   if (value == null) return '—'
   if (typeof value === 'string') return value || '—'
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (typeof value === 'boolean') return value ? 'Да' : 'Нет'
+  if (typeof value === 'number') return String(value)
   try {
     return JSON.stringify(value)
   } catch {
@@ -58,7 +70,7 @@ export function diffPreview(diff: Record<string, unknown> | null | undefined, ma
   if (entries.length === 0) return '—'
   const head = entries
     .slice(0, maxKeys)
-    .map(([key, value]) => `${key}: ${formatDiffValue(value)}`)
+    .map(([key, value]) => `${AUDIT_FIELD_LABELS[key] ?? key} · ${formatDiffValue(value)}`)
     .join(', ')
   const rest = entries.length - maxKeys
   return rest > 0 ? `${head} (+${rest})` : head

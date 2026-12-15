@@ -1,0 +1,30 @@
+.console-body [data-slot=frame-panel]:has(.recharts-wrapper) { overflow: visible; }
+.recharts-wrapper:has(.chart-reading) { z-index: 3; }
+.chart-reading {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.chart-reading-row {
+  border-radius: var(--radius-md);
+  cursor: help;
+}
+.chart-reading-row:is(:hover, :focus-visible, [data-chart-active]) {
+  background-color: color-mix(in oklch, var(--chart-1) 7%, var(--card));
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--chart-1) 7%, var(--card));
+}
+.chart-reading-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.chart-reading-row:is(:hover, :focus-visible) .chart-reading-bar {
+  transform: scaleY(1.6);
+}
+.allocation-grid [data-slot=data-grid-table] tr:has(.allocation-filter[data-chart-active]):not([data-state=selected]) > td {
+  background-color: color-mix(in oklch, var(--chart-1) 9%, var(--card));
+}
+.allocation-filter[data-chart-active] > span:first-child {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

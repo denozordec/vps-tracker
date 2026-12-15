@@ -2,17 +2,21 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, useEffect } from 'react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 
 import { snapshotQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
-import { Alert, AlertDescription, AlertTitle } from '@cfdm/ui/components/alert'
-import { Badge } from '@/components/reui/badge'
+import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
+import { SectionHeading } from '@/components/section-heading'
+import { CountedLineTabs } from '@/components/counted-line-tabs'
+import { TariffMatchTable } from '@/components/domain/tariff-match'
+import { TruncatedText } from '@/components/truncated-text'
+import '@/styles/hosting-lists.css'
 import { ResourcePage, columnDefFromDataGrid, loadStoredColumnVisibility, dataGridColumnVisibilityOptions } from '@/components/reui-kit'
 import type { ColumnVisibilityState } from '@tanstack/react-table'
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack } from '@/components/data-grid-cells'
+import { dataGridCellStack, dataGridCellWithFlag } from '@/components/data-grid-cells'
 import { CrudListPage } from '@/components/crud-list-page'
-import { EmptyState } from '@/components/empty-state'
 import { Button } from '@cfdm/ui/components/button'
 import {
   ServerIcon,
@@ -23,6 +27,7 @@ import {
   RefreshCwIcon,
   MapPinIcon,
   GlobeIcon,
+  TriangleAlertIcon,
 } from 'lucide-react'
 
 import type { ActiveTariff } from '@/types/entities'
@@ -32,21 +37,26 @@ import { computeTariffDiffs } from '@/lib/tariff-diff'
 import {
   applyTariffFilters,
   buildDefaultTariffFilters,
-  hasTariffZeroResults,
+  countActiveTariffFilters,
   type TariffFiltersState,
 } from '@/components/tariff-filters'
 import { TariffsFiltersToolbar } from '@/components/tariff-filters-toolbar'
 import { CountryFlag } from '@/components/country-flag'
 import { COUNTRY_BY_NAME_RU } from '@cfdm/shared/geo'
 
+const tariffSearch = z.object({
+  view: z.enum(['catalog', 'match']).optional(),
+  vpsId: z.string().optional(),
+})
+
 export const Route = createFileRoute('/_auth/tariffs')({
+  validateSearch: search => tariffSearch.parse(search),
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(snapshotQueryOptions()),
   component: TariffsPage,
 })
 
 const INITIAL_COLUMN_VISIBILITY: ColumnVisibilityState = {
-  location: false,
   country: false,
   datacenterName: false,
 }
@@ -56,6 +66,8 @@ function tariffDisplayId(t: ActiveTariff): string {
 }
 
 function TariffsPage() {
+  const { view, vpsId } = Route.useSearch()
+  const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const accounts = useMemo(() => new Map(snapshot?.providerAccounts.map((a) => [a.id, a])), [snapshot?.providerAccounts])
@@ -79,10 +91,12 @@ function TariffsPage() {
     [snapshot?.providerAccounts],
   )
 
-  const filteredTariffs = useMemo(
-    () => applyTariffFilters(snapshot?.activeTariffs ?? [], filters, filterCtx),
+  const candidates = useMemo(
+    () => applyTariffFilters(snapshot?.activeTariffs ?? [], { ...filters, hideZeroPrice: false }, filterCtx),
     [snapshot?.activeTariffs, filters, filterCtx],
   )
+  const filteredTariffs = useMemo(() => filters.hideZeroPrice
+    ? candidates.filter(t => (t.monthlyRate ?? 0) > 0) : candidates, [candidates, filters.hideZeroPrice])
 
   const countryOptions = useMemo(() => {
     const names = new Set<string>()
@@ -160,15 +174,7 @@ function TariffsPage() {
   })
 
   const handleColumnVisibilityChange = (columnId: string, visible: boolean) => {
-    setColumnVisibility((prev) => {
-      const next = { ...prev }
-      if (visible) {
-        delete next[columnId]
-      } else {
-        next[columnId] = false
-      }
-      return next
-    })
+    setColumnVisibility(prev => ({ ...prev, [columnId]: visible }))
   }
 
   const columns: DataGridColumn<ActiveTariff>[] = useMemo(
@@ -177,14 +183,17 @@ function TariffsPage() {
         key: 'name',
         header: 'Тариф',
         icon: ServerIcon,
-        cell: (t) => (
-          <span className="font-medium">{t.name || `#${tariffDisplayId(t)}`}</span>
-        ),
+        size: 134,
+        className: 'hosting-name',
+        sortValue: t => t.name || tariffDisplayId(t),
+        cell: (t) => dataGridCellStack(t.name || `#${tariffDisplayId(t)}`, t.name && `#${tariffDisplayId(t)}`, 'gap-0.5'),
       },
       {
         key: 'account',
-        header: 'Аккаунт',
+        header: 'Хостер',
         icon: UserRoundIcon,
+        size: 127,
+        className: 'tariff-account',
         sortValue: (t) => {
           const acc = accounts.get(t.providerAccountId)
           return acc ? accountSelectLabel(acc, providerById) : ''
@@ -193,62 +202,53 @@ function TariffsPage() {
           const acc = accounts.get(t.providerAccountId)
           if (!acc) return '—'
           const providerName = providerById.get(acc.providerId)?.name ?? '—'
-          return dataGridCellStack(acc.name, providerName)
+          return dataGridCellStack(providerName, acc.name, 'gap-0.5')
         },
       },
       {
         key: 'specs',
         header: 'Ресурсы',
         icon: CpuIcon,
+        size: 87,
+        className: 'tariff-specs tabular-nums',
         sortValue: (t) => t.vcpu ?? 0,
-        cell: (t) => (
-          <span className="tabular-nums text-muted-foreground">
-            {t.vcpu ?? '—'} vCPU / {t.ramGb ?? '—'} GB / {t.diskGb ?? '—'} GB
-          </span>
-        ),
-      },
-      {
-        key: 'price',
-        header: 'Цена/мес',
-        icon: CoinsIcon,
-        headerClassName: 'text-right',
-        className: 'text-right',
-        sortValue: (t) => Number(t.monthlyRate ?? 0),
-        cell: (t) => (
-          <span className="tabular-nums font-medium">
-            {t.monthlyRate == null ? '—' : formatCurrency(Number(t.monthlyRate), t.currency ?? 'RUB')}
-          </span>
-        ),
+        cell: (t) => dataGridCellStack(`${t.vcpu ?? '—'} vCPU`, `${t.ramGb ?? '—'} ГБ ОЗУ`, 'gap-0.5'),
       },
       {
         key: 'disk',
         header: 'Диск',
         icon: HardDriveIcon,
+        size: 68,
+        className: 'tariff-disk tabular-nums',
         sortValue: (t) => t.diskType ?? '',
-        cell: (t) => <Badge variant="outline" size="sm" radius="full">{t.diskType ?? '—'}</Badge>,
+        cell: (t) => dataGridCellStack(t.diskGb == null ? '—' : `${t.diskGb} ГБ`, t.diskType, 'gap-0.5'),
       },
       {
         key: 'location',
         header: 'Локация',
         icon: MapPinIcon,
+        size: 124,
+        className: 'tariff-city',
         sortValue: (t) => t.location ?? '',
-        cell: (t) => (
-          <span className="text-muted-foreground">{t.location ?? '—'}</span>
-        ),
+        cell: (t) => t.country && columnVisibility.country === false
+          ? dataGridCellWithFlag(<CountryFlag country={t.country} />, t.location || '—', t.country)
+          : <TruncatedText className="block">{t.location || '—'}</TruncatedText>,
       },
       {
         key: 'country',
         header: 'Страна',
         icon: GlobeIcon,
+        size: 142,
+        className: 'tariff-country',
         sortValue: (t) => t.country ?? '',
         cell: (t) => {
           const country = (t.country ?? '').trim()
           if (!country) return '—'
           const ref = COUNTRY_BY_NAME_RU[country.toLowerCase()]
           return (
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <span className="flex items-center gap-1.5 text-muted-foreground">
               <CountryFlag code={ref?.code} country={country} />
-              {country}
+              <TruncatedText>{country}</TruncatedText>
             </span>
           )
         },
@@ -257,13 +257,23 @@ function TariffsPage() {
         key: 'datacenterName',
         header: 'Дата-центр',
         icon: MapPinIcon,
+        size: 134,
+        className: 'tariff-dc',
         sortValue: (t) => t.datacenterName ?? '',
-        cell: (t) => (
-          <span className="text-muted-foreground">{t.datacenterName ?? '—'}</span>
-        ),
+        cell: (t) => <TruncatedText className="block font-mono text-xs">{t.datacenterName ?? '—'}</TruncatedText>,
+      },
+      {
+        key: 'price',
+        header: 'Цена/мес',
+        icon: CoinsIcon,
+        size: 98,
+        headerClassName: 'hosting-money-title',
+        className: 'hosting-money text-right font-semibold tabular-nums',
+        sortValue: (t) => Number(t.monthlyRate ?? 0),
+        cell: (t) => t.monthlyRate == null ? '—' : formatCurrency(Number(t.monthlyRate), t.currency ?? 'RUB'),
       },
     ],
-    [accounts, providerById],
+    [accounts, providerById, columnVisibility.country],
   )
 
   const columnVisibilityOptions = useMemo(
@@ -275,11 +285,24 @@ function TariffsPage() {
     <CrudListPage
       title="Активные тарифы"
       description="Тарифы, загруженные из BILLmanager vds.order"
+      heading={
+        <SectionHeading kind="tariffs" title="Активные тарифы"
+          tools={<CountedLineTabs className="table-status" listClassName="list-status-tabs"
+            tabs={[{ id: 'catalog', label: 'Каталог' }, { id: 'match', label: 'Подбор тарифа' }]}
+            value={view ?? 'catalog'}
+            onValueChange={tab => void navigate({ search: tab === 'match' ? { view: 'match' } : {} })} />}
+          meta={snapshot && <>
+            <span>Загружено <b>{snapshot.activeTariffs.length}</b></span>
+            <span>Локации <b>{locationOptions.length}</b></span>
+            <span>Страны <b>{countryOptions.length}</b></span>
+          </>}
+        />
+      }
       actions={
         syncableCount > 0 ? (
           <Button variant="outline" disabled={syncTariffsMut.isPending} onClick={() => syncTariffsMut.mutate()}>
             <RefreshCwIcon data-icon="inline-start" />
-            Загрузить тарифы
+            <span className="max-[420px]:sr-only">Загрузить тарифы</span>
           </Button>
         ) : undefined
       }
@@ -306,94 +329,61 @@ function TariffsPage() {
       }
     >
       {(snap) => {
-        const zeroResults = hasTariffZeroResults(filters, snap.activeTariffs.length, filteredTariffs.length)
-
-        const toolbar = (
-          <TariffsFiltersToolbar
-            filters={filters}
-            onChange={setFilters}
-            providers={snap.providers}
-            providerAccounts={snap.providerAccounts}
-            tariffs={snap.activeTariffs}
-            countryOptions={countryOptions}
-            locationOptions={locationOptions}
-            diskTypeOptions={diskTypeOptions}
-            currencyOptions={currencyOptions}
-            shownCount={filteredTariffs.length}
-            totalCount={snap.activeTariffs.length}
-            columnVisibilityOptions={columnVisibilityOptions}
-            columnVisibility={columnVisibility}
-            onColumnVisibilityChange={handleColumnVisibilityChange}
-          />
-        )
-
-        if (zeroResults) {
-          return (
-            <div className="flex flex-col gap-4">
-              {tariffDiffs.length > 0 ? (
-                <Alert>
-                  <AlertTitle>Расхождение тариф vs VPS ({tariffDiffs.length})</AlertTitle>
-                  <AlertDescription className="flex flex-col gap-1">
-                    {tariffDiffs.slice(0, 5).map((d) => (
-                      <span key={d.vpsId}>
-                        <Button
-                          variant="link"
-                          className="h-auto p-0"
-                          render={<Link to="/vps/$vpsId" params={{ vpsId: d.vpsId }} />}
-                        >
-                          {d.vpsLabel}
-                        </Button>
-                        {' '}({d.tariffName}): {d.issues.join('; ')}
-                      </span>
-                    ))}
-                    {tariffDiffs.length > 5 ? <span>…и ещё {tariffDiffs.length - 5}</span> : null}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {toolbar}
-              <EmptyState
-                title="Ничего не найдено"
-                description="По текущим фильтрам тарифы не найдены"
-                action={
-                  <Button variant="outline" onClick={() => setFilters(buildDefaultTariffFilters())}>
-                    Сбросить фильтры
-                  </Button>
-                }
-              />
-            </div>
-          )
-        }
-
+        if (view === 'match') return <TariffMatchTable snapshot={snap} vpsId={vpsId}
+          onSelect={id => void navigate({ search: { view: 'match', vpsId: id } })} />
+        const onlyZeroPrices = filters.hideZeroPrice && !countActiveTariffFilters(filters)
         return (
-          <div className="flex flex-col gap-4">
-            {tariffDiffs.length > 0 ? (
-              <Alert>
-                <AlertTitle>Расхождение тариф vs VPS ({tariffDiffs.length})</AlertTitle>
-                <AlertDescription className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-3">
+            {tariffDiffs.length > 0 && (
+              <Alert variant="warning">
+                <TriangleAlertIcon aria-hidden />
+                <AlertTitle>Расхождения с параметрами VPS ({tariffDiffs.length})</AlertTitle>
+                <AlertDescription>
                   {tariffDiffs.slice(0, 5).map((d) => (
-                    <span key={d.vpsId}>
-                      <Button
-                        variant="link"
-                        className="h-auto p-0"
-                        render={<Link to="/vps/$vpsId" params={{ vpsId: d.vpsId }} />}
-                      >
+                    <span key={d.vpsId} className="wrap-anywhere">
+                      <Link className="font-medium text-foreground hover:underline" to="/vps/$vpsId" params={{ vpsId: d.vpsId }}>
                         {d.vpsLabel}
-                      </Button>
-                      {' '}({d.tariffName}): {d.issues.join('; ')}
+                      </Link>
+                      {' · '}{d.tariffName} · {d.issues.join(' · ')}
                     </span>
                   ))}
-                  {tariffDiffs.length > 5 ? <span>…и ещё {tariffDiffs.length - 5}</span> : null}
+                  {tariffDiffs.length > 5 && <span>Ещё {tariffDiffs.length - 5}</span>}
                 </AlertDescription>
               </Alert>
-            ) : null}
+            )}
             <ResourcePage
-              title="Тарифы"
-              description="Прайс-листы хостеров по дата-центрам"
-              toolbarExtra={toolbar}
+              toolbarExtra={
+                <TariffsFiltersToolbar
+                  filters={filters}
+                  onChange={setFilters}
+                  providers={snap.providers}
+                  providerAccounts={snap.providerAccounts}
+                  tariffs={snap.activeTariffs}
+                  countryOptions={countryOptions}
+                  locationOptions={locationOptions}
+                  diskTypeOptions={diskTypeOptions}
+                  currencyOptions={currencyOptions}
+                  shownCount={filteredTariffs.length}
+                  candidates={candidates}
+                  totalCount={snap.activeTariffs.length}
+                  columnVisibilityOptions={columnVisibilityOptions}
+                  columnVisibility={columnVisibility}
+                  onColumnVisibilityChange={handleColumnVisibilityChange}
+                />
+              }
+              className={filters.tableCompact ? 'hosting-list tariffs-grid compact' : 'hosting-list tariffs-grid'}
               columns={columnDefFromDataGrid(columns)}
               data={filteredTariffs}
               getRowId={(t) => t.id}
               emptyTitle="Тарифы не найдены"
+              emptyDescription={onlyZeroPrices ? 'У всех тарифов цена нулевая или не указана' : 'Измените запрос или сбросьте фильтры'}
+              emptyAction={
+                <Button variant="outline" onClick={() => setFilters(onlyZeroPrices
+                  ? { ...filters, hideZeroPrice: false }
+                  : { ...buildDefaultTariffFilters(), tableCompact: filters.tableCompact })}>
+                  {onlyZeroPrices ? 'Показать все тарифы' : 'Сбросить фильтры'}
+                </Button>
+              }
               dense={filters.tableCompact}
               virtualization={filteredTariffs.length > 200}
               height={560}

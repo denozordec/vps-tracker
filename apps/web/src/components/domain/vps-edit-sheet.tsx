@@ -20,7 +20,10 @@ import { parseUserOverrides } from '@/lib/vps-sync-fields'
 import { CustomFieldValues } from '@/components/domain/custom-field-values'
 import { parseCustomData, type CustomFieldDef } from '@/lib/custom-fields'
 import type { Provider, ProviderAccount, Vps } from '@/types/entities'
-import type { ZodType } from 'zod'
+import { z, type ZodType } from 'zod'
+
+// У общих VPS идентификатор аккаунта скрыт, хостер и аккаунт остаются у владельца.
+const sharedSchema = vpsSchema.extend({ providerId: z.string(), providerAccountId: z.string() })
 
 export const VPS_FORM_EMPTY: VpsFormValues = {
   ip: '',
@@ -102,13 +105,14 @@ export function VpsEditSheet({
   onSubmit,
   submitting,
 }: VpsEditSheetProps) {
+  const shared = editingId != null && vpsRows.find(v => v.id === editingId)?.access === 'shared'
   return (
     <FormSheetRhf
       open={open}
       onOpenChange={onOpenChange}
       title={editingId ? 'Редактировать VPS' : 'Новый VPS'}
       description="Заполните параметры сервера"
-      schema={vpsSchema as unknown as ZodType<VpsFormValues>}
+      schema={(shared ? sharedSchema : vpsSchema) as unknown as ZodType<VpsFormValues>}
       defaultValues={defaultValues}
       onSubmit={onSubmit}
       submitting={submitting}
@@ -132,6 +136,7 @@ export function VpsEditSheet({
             <FormField label="Хостер" htmlFor="vps-provider" error={errors.providerId?.message}>
               <SelectField
                 triggerId="vps-provider"
+                disabled={shared}
                 placeholder="Выберите хостера"
                 value={providerId}
                 onValueChange={(v) => setValue('providerId', v ?? '', { shouldValidate: true })}
@@ -141,6 +146,7 @@ export function VpsEditSheet({
             <FormField label="Аккаунт" htmlFor="vps-account" error={errors.providerAccountId?.message}>
               <SelectField
                 triggerId="vps-account"
+                disabled={shared}
                 placeholder="Выберите аккаунт"
                 value={watch('providerAccountId')}
                 onValueChange={(v) => setValue('providerAccountId', v ?? '', { shouldValidate: true })}

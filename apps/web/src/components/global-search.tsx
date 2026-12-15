@@ -10,6 +10,9 @@ import {
   SearchIcon,
   ShieldAlertIcon,
   GlobeIcon,
+  NetworkIcon,
+  ChartNoAxesCombinedIcon,
+  SlidersHorizontalIcon,
 } from 'lucide-react'
 
 import {
@@ -21,6 +24,7 @@ import {
   CommandItem,
   CommandList,
   CommandSeparator,
+  CommandShortcut,
 } from '@cfdm/ui/components/command'
 import { snapshotQueryOptions } from '@/queries/snapshot'
 import { providerByIdMap } from '@/lib/billmanager'
@@ -53,7 +57,7 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
       description="VPS, аккаунты, проекты и навигация"
       className="sm:max-w-lg"
     >
-      <Command className="**:data-[selected=true]:bg-muted **:data-selected:bg-transparent">
+      <Command className="**:data-[slot=command-item]:min-h-9 **:data-[slot=command-item]:text-[13px] **:data-[selected=false]:bg-transparent **:data-[selected=true]:bg-accent">
         <CommandInput placeholder="IP, DNS, проект, аккаунт…" />
         <CommandList className="max-h-96">
           <CommandEmpty>Ничего не найдено</CommandEmpty>
@@ -74,6 +78,22 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
               <GlobeIcon />
               <span>GeoIP</span>
             </CommandItem>
+            <CommandItem onSelect={() => go('/providers', { view: 'impact' })}>
+              <NetworkIcon />
+              <span>Сценарий сбоя хостеров</span>
+            </CommandItem>
+            <CommandItem onSelect={() => go('/tariffs', { view: 'match' })}>
+              <SlidersHorizontalIcon />
+              <span>Подбор тарифа</span>
+            </CommandItem>
+            <CommandItem onSelect={() => go('/projects', { view: 'budgets' })}>
+              <WalletIcon />
+              <span>Бюджеты проектов</span>
+            </CommandItem>
+            <CommandItem onSelect={() => go('/reports', { view: 'changes' })}>
+              <ChartNoAxesCombinedIcon />
+              <span>Изменения расходов</span>
+            </CommandItem>
           </CommandGroup>
           <CommandSeparator />
           <CommandGroup heading="VPS">
@@ -81,12 +101,15 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
               <CommandItem
                 key={v.id}
                 value={`${v.ip} ${v.dns} ${v.project}`}
-                onSelect={() => go('/vps/$vpsId', { vpsId: v.id })}
+                onSelect={() => {
+                  onOpenChange(false)
+                  void navigate({ to: '/vps/$vpsId', params: { vpsId: v.id } })
+                }}
               >
                 <ServerIcon />
-                <TruncatedText>{v.ip || v.dns || v.id}</TruncatedText>
+                <TruncatedText className="font-mono">{v.ip || v.dns || v.id}</TruncatedText>
                 {v.project ? (
-                  <span className="text-muted-foreground text-xs">{v.project}</span>
+                  <CommandShortcut className="max-w-[45%] truncate tracking-normal">{v.project}</CommandShortcut>
                 ) : null}
               </CommandItem>
             ))}
@@ -102,9 +125,9 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
                 <WalletIcon />
                 <TruncatedText>{a.name}</TruncatedText>
                 {providerById.get(a.providerId)?.name ? (
-                  <span className="text-muted-foreground text-xs">
+                  <CommandShortcut className="max-w-[45%] truncate tracking-normal">
                     {providerById.get(a.providerId)?.name}
-                  </span>
+                  </CommandShortcut>
                 ) : null}
               </CommandItem>
             ))}
@@ -128,7 +151,7 @@ export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
           <CommandSeparator />
           <CommandGroup heading="Хостеры">
             {(snapshot?.providers ?? []).map((p) => (
-              <CommandItem key={p.id} value={p.name} onSelect={() => go('/providers')}>
+              <CommandItem key={p.id} value={p.name} onSelect={() => go('/vps', { provider: p.id })}>
                 <Building2Icon />
                 <TruncatedText>{p.name}</TruncatedText>
               </CommandItem>

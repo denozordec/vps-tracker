@@ -33,21 +33,20 @@ export function SettingsCard({
   headerClassName,
 }: SettingsCardProps) {
   return (
-    <Frame dense spacing="sm" className={cn('w-full gap-0 p-0', className)}>
+    <Frame spacing="sm" className={cn('w-full settings-section', className)}>
+      <FrameHeader
+        className={cn('gap-0.5', headerClassName)}
+      >
+        <FrameTitle>{title}</FrameTitle>
+        {description ? <FrameDescription>{description}</FrameDescription> : null}
+      </FrameHeader>
       <FramePanel className="flex flex-col gap-0 p-0">
-        <FrameHeader
-          className={cn('gap-0.5 border-b border-border/50 px-5 py-3', headerClassName)}
-        >
-          <FrameTitle>{title}</FrameTitle>
-          {description ? <FrameDescription>{description}</FrameDescription> : null}
-        </FrameHeader>
-
         <div className={cn('min-w-0', contentClassName)}>{children}</div>
 
         {footer ? (
           <FrameFooter
             className={cn(
-              'justify-end gap-2 border-t border-border/50 px-5 py-3',
+              'flex-row flex-wrap justify-end gap-2 border-t border-border/50 px-5 py-3',
               footerClassName,
             )}
           >

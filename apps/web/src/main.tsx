@@ -6,6 +6,10 @@ import { Toaster } from '@cfdm/ui/components/sonner'
 
 import '@cfdm/ui/globals.css'
 import '@/styles/theme.css'
+import '@/styles/console.css'
+import '@/styles/section-heading.css'
+import '@/styles/lists.css'
+import '@/styles/dashboard.css'
 
 import { queryClient } from '@/lib/queryClient'
 import { createRouter } from '@/lib/router'

@@ -88,12 +88,12 @@ export function ProviderAccountEditSheet({
         isTokenApiType(initialProvider?.apiType)
           ? initialProvider?.apiType === 'ruvds'
             ? 'API-токен RuVDS хранится на сервере (создаётся в настройках ЛК RuVDS)'
-            : 'API Token хранится на сервере и используется для синка с UserAPI'
+            : 'API Token хранится на сервере и используется для синхронизации с UserAPI'
           : initialProvider?.apiType === '4vps'
-            ? 'Panel ID и API Key хранятся на сервере и используются для синка с 4VPS'
+            ? 'Panel ID и API Key хранятся на сервере и используются для синхронизации с 4VPS'
             : initialProvider?.apiType === 'veesp'
-              ? 'Email и пароль client area Veesp хранятся на сервере и используются для синка'
-            : 'API-креды хранятся на сервере и используются для синка с BILLmanager'
+              ? 'Email и пароль client area Veesp хранятся на сервере и используются для синхронизации'
+            : 'Данные доступа к API хранятся на сервере и используются для синхронизации с BILLmanager'
       }
       schema={providerAccountSchema as unknown as ZodType<ProviderAccountFormValues>}
       defaultValues={defaultValues}

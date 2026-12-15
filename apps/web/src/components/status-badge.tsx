@@ -18,33 +18,21 @@ const STATUS_VARIANT: Record<string, BadgeVariant> = {
   error: 'destructive-light',
   denied: 'destructive-light',
   blocked: 'destructive-light',
+  server_error: 'destructive-light',
   down: 'destructive-light',
   running: 'info-light',
   overdue: 'warning-light',
   stale: 'warning-light',
   timeout: 'warning-light',
+  rate_limit: 'warning-light',
   redirected: 'warning-light',
   partial: 'warning-light',
-}
-
-const DOT_COLOR: Record<string, string> = {
-  'success-light': 'bg-success',
-  success: 'bg-success',
-  'info-light': 'bg-info',
-  info: 'bg-info',
-  'warning-light': 'bg-warning',
-  warning: 'bg-warning',
-  'destructive-light': 'bg-destructive',
-  destructive: 'bg-destructive',
-  'invert-light': 'bg-muted-foreground',
-  secondary: 'bg-muted-foreground',
-  outline: 'bg-muted-foreground',
 }
 
 export function StatusBadge({
   status,
   label,
-  size = 'sm',
+  size = 'default',
   className,
 }: {
   status: string
@@ -53,10 +41,17 @@ export function StatusBadge({
   className?: string
 }) {
   const variant = STATUS_VARIANT[status] ?? 'outline'
-  const dotColor = DOT_COLOR[variant] ?? 'bg-muted-foreground'
+  if (variant === 'success-light' || variant === 'outline' || variant === 'invert-light') {
+    const healthy = variant === 'success-light'
+    return (
+      <span className={cn('inline-flex items-center gap-1.5 text-xs font-medium', healthy ? 'text-foreground' : 'text-muted-foreground', className)}>
+        {healthy && <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />}
+        {label ?? status}
+      </span>
+    )
+  }
   return (
-    <Badge variant={variant} size={size} radius="full" className={cn('gap-1.5', className)}>
-      <span className={cn('size-1.5 shrink-0 rounded-full', dotColor)} aria-hidden />
+    <Badge variant={variant} size={size} className={className}>
       {label ?? status}
     </Badge>
   )

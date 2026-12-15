@@ -1,0 +1,3 @@
+.balance-reconciliation .reconciliation-amount > div { justify-content: flex-end; }
+.balance-reconciliation tbody td { white-space: normal; overflow-wrap: anywhere; }
+.balance-reconciliation [data-slot=badge] { max-width: 100%; height: auto; min-height: 20px; white-space: normal; }

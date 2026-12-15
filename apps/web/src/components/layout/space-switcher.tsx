@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   CheckIcon,
-  ChevronsUpDownIcon,
   PlusIcon,
   Trash2Icon,
   UsersIcon,
@@ -30,9 +29,7 @@ import { Input } from '@cfdm/ui/components/input'
 import { Label } from '@cfdm/ui/components/label'
 import {
   SidebarMenu,
-  SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from '@cfdm/ui/components/sidebar'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -43,7 +40,6 @@ import { spacesKeys, spacesQueryOptions, snapshotKeys } from '@/queries/snapshot
 const MAIN_KIND = 'main'
 
 export function SpaceSwitcher() {
-  const { isMobile } = useSidebar()
   const qc = useQueryClient()
   const { spaceId, setSpaceId } = useSpaceId()
   const { data: spaces = [] } = useQuery(spacesQueryOptions())
@@ -131,33 +127,15 @@ export function SpaceSwitcher() {
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <SidebarMenuButton
-                  size="lg"
-                  className="data-popup-open:bg-muted"
-                />
+                <Button variant="ghost" size="icon-sm" aria-label="Переключить пространство" title={current?.name ?? 'Пространство'} />
               }
             >
-              <div
-                className="bg-muted text-muted-foreground flex aspect-square size-8 items-center justify-center rounded-md"
-                aria-hidden
-              >
-                <UsersIcon className="size-4" />
-              </div>
-              <div className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-semibold">
-                  {current?.name ?? 'Пространство'}
-                </span>
-                <span className="text-muted-foreground truncate text-xs">
-                  {current?.kind === 'main' ? 'Основное' : 'Личное'}
-                  {current?.role ? ` · ${current.role}` : ''}
-                </span>
-              </div>
-              <ChevronsUpDownIcon className="ml-auto size-4" />
+              <UsersIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               className="min-w-56 rounded-lg"
-              side={isMobile ? 'bottom' : 'right'}
-              align="start"
+              side="bottom"
+              align="end"
               sideOffset={4}
             >
               <DropdownMenuGroup>

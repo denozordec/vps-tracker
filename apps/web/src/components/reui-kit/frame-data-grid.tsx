@@ -17,7 +17,7 @@ import {
   type OnChangeFn,
   type PaginationState,
 } from '@tanstack/react-table'
-import { Columns3Icon } from 'lucide-react'
+import { XIcon } from 'lucide-react'
 
 import { Button } from '@cfdm/ui/components/button'
 import { cn } from '@cfdm/ui/lib/utils'
@@ -38,7 +38,8 @@ import { DataGridTableVirtual } from '@/components/reui/data-grid/data-grid-tabl
 import { DataGridScrollArea } from '@/components/reui/data-grid/data-grid-scroll-area'
 import { DataGridPagination } from '@/components/reui/data-grid/data-grid-pagination'
 import { DataGridColumnHeader } from '@/components/reui/data-grid/data-grid-column-header'
-import { DataGridColumnVisibility } from '@/components/reui/data-grid/data-grid-column-visibility'
+import { GridTools } from '@/components/list-filters-bar'
+import { InventoryView, useInventory, type InventoryOptions } from './inventory'
 import { EmptyState } from '@/components/empty-state'
 import type { DataGridColumn } from '@/components/data-grid-types'
 import {
@@ -149,6 +150,7 @@ export interface FrameDataGridProps<TData extends object> {
   actions?: ReactNode
   /** Поиск / фильтры страницы — в шапке рамки рядом с заголовком (раскладка MikrotikManager v2). */
   toolbar?: ReactNode
+  inventory?: InventoryOptions<TData>
   columns: DataGridColumnDef<TData>[]
   data: TData[]
   /** Ключ строки — функция, возвращающая уникальный id. */
@@ -175,7 +177,10 @@ export interface FrameDataGridProps<TData extends object> {
   height?: number
   /** Включить выбор строк (чекбоксы). */
   enableRowSelection?: boolean
-  /** Callback при изменении выбора. */
+  /** Для управляемого выбора передайте оба свойства. */
+  rowSelection?: RowSelectionState
+  onSelectionUpdate?: OnChangeFn<RowSelectionState>
+  /** Список ID при внутреннем управлении выбором. */
   onRowSelectionChange?: (selectedIds: string[]) => void
   /** Показать picker видимости колонок. */
   enableColumnVisibility?: boolean
@@ -218,24 +223,27 @@ export function DataGridSectionHeader({
 
   return (
     <FrameHeader className="flex-row flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex min-w-0 flex-1 basis-52 flex-col gap-px">
-        {title ? <FrameTitle className="text-balance">{title}</FrameTitle> : null}
-        {description ? (
-          <FrameDescription className="text-xs text-pretty">{description}</FrameDescription>
-        ) : null}
-      </div>
-      {toolbar ? <div className="flex min-w-0 flex-wrap items-center gap-2">{toolbar}</div> : null}
+      {title || description ? (
+        <div className="min-w-0">
+          {title ? <FrameTitle className="text-balance">{title}</FrameTitle> : null}
+          {description ? (
+            <FrameDescription className="text-xs text-pretty">{description}</FrameDescription>
+          ) : null}
+        </div>
+      ) : null}
+      {toolbar ? <div className="flex min-w-0 grow basis-80 flex-wrap items-center gap-2">{toolbar}</div> : null}
       {actions ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
+        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">{actions}</div>
       ) : null}
     </FrameHeader>
   )
 }
 
-function DataGridPaginationBar() {
+export function DataGridPaginationBar({ sizes }: { sizes?: number[] }) {
+
   return (
     <FrameFooter>
-      <DataGridPagination {...PAGINATION_LABELS} />
+      <DataGridPagination {...PAGINATION_LABELS} {...(sizes && { sizes })} />
     </FrameFooter>
   )
 }
@@ -323,8 +331,9 @@ export function FrameDataGrid<TData extends object>({
   description,
   actions,
   toolbar,
+  inventory,
   columns,
-  data,
+  data: rows,
   rowId,
   emptyTitle = 'Нет записей',
   emptyDescription,
@@ -338,9 +347,11 @@ export function FrameDataGrid<TData extends object>({
   initialSorting,
   virtualization = false,
   height = 480,
-  enableRowSelection = false,
+  enableRowSelection = true,
+  rowSelection,
+  onSelectionUpdate,
   onRowSelectionChange,
-  enableColumnVisibility = false,
+  enableColumnVisibility = true,
   columnVisibility: columnVisibilityProp,
   onColumnVisibilityChange,
   columnVisibilityTrigger,
@@ -350,13 +361,16 @@ export function FrameDataGrid<TData extends object>({
   expandedContent,
   getRowCanExpand,
   pinLeftColumnIds,
-  horizontalScroll = false,
+  horizontalScroll = true,
   tableWidth = 'fixed',
   columnPinControls = false,
 }: FrameDataGridProps<TData>) {
+  const { data, toolbar: inventoryBar, reset } = useInventory(rows, inventory)
+  const [compact, setCompact] = useState(false)
   const showPagination = pagination ?? true
   const [sorting, setSorting] = useState<SortingState>(initialSorting ?? [])
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const [internalSelection, setInternalSelection] = useState<RowSelectionState>({})
+  const controlledSelection = rowSelection !== undefined && onSelectionUpdate !== undefined
   const [expanded, setExpanded] = useState<ExpandedState>({})
   const [paginationState, setPaginationState] = useState<PaginationState>({
     pageIndex: 0,
@@ -390,11 +404,14 @@ export function FrameDataGrid<TData extends object>({
   const selectColumn: DataGridColumnDef<TData> = {
     id: 'select',
     header: () => <DataGridTableRowSelectAll />,
-    cell: ({ row }) => <DataGridTableRowSelect row={row} />,
+    // У Base UI всплывает также click от скрытого input рядом с флажком.
+    cell: ({ row }) => (
+      <div onClick={event => event.stopPropagation()}><DataGridTableRowSelect row={row} /></div>
+    ),
     enableSorting: false,
     enableHiding: false,
     size: 40,
-    meta: { cellClassName: 'w-10' },
+    meta: { cellClassName: 'w-10 grid-select', headerClassName: 'grid-select' },
   }
 
   const expandColumn: DataGridColumnDef<TData> = {
@@ -420,7 +437,9 @@ export function FrameDataGrid<TData extends object>({
   )
 
   const lastColId = pinLastColumn ? tableColumns[tableColumns.length - 1]?.id ?? '' : ''
-  const pinLeft = pinLeftColumnIds ?? []
+  const pinLeft = pinLeftColumnIds?.length && enableRowSelection
+    ? ['select', ...pinLeftColumnIds.filter(id => id !== 'select')]
+    : pinLeftColumnIds ?? []
   const enablePinning = pinLastColumn || pinLeft.length > 0
   const columnPinning = {
     start: pinLeft,
@@ -437,7 +456,7 @@ export function FrameDataGrid<TData extends object>({
       columnVisibility,
       expanded,
       ...(enablePinning ? { columnPinning } : {}),
-      ...(enableRowSelection ? { rowSelection } : {}),
+      ...(enableRowSelection ? { rowSelection: controlledSelection ? rowSelection : internalSelection } : {}),
     },
     onSortingChange: setSorting,
     onPaginationChange: setPaginationState,
@@ -445,7 +464,8 @@ export function FrameDataGrid<TData extends object>({
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: enableRowSelection
       ? (updater) => {
-          setRowSelection((prev) => {
+          if (controlledSelection) return onSelectionUpdate(updater)
+          setInternalSelection((prev) => {
             const next = typeof updater === 'function' ? updater(prev) : updater
             if (onRowSelectionChange && rowId) {
               const ids = Object.keys(next).filter((k) => next[k])
@@ -464,69 +484,70 @@ export function FrameDataGrid<TData extends object>({
     enableHiding: enableColumnVisibility,
   })
 
-  const showColumnVisibilityTrigger =
-    enableColumnVisibility && (columnVisibilityTrigger ?? true)
+  const selected = Object.keys(internalSelection).filter(key => internalSelection[key])
+  const selectedCount = selected.length && rowId
+    ? data.reduce((count, row, i) => count + Number(!!internalSelection[rowId(row, i)]), 0)
+    : selected.length
 
-  const columnVisibilityAction = showColumnVisibilityTrigger ? (
-    <DataGridColumnVisibility
-      table={table}
-      trigger={
-        <Button variant="ghost" size="sm">
-          <Columns3Icon data-icon="inline-start" />
-          Колонки
-        </Button>
-      }
+  useEffect(() => {
+    if (selected.length !== selectedCount && rowId) {
+      const visible = new Set(data.map(rowId))
+      setInternalSelection(Object.fromEntries(selected.filter(id => visible.has(id)).map(id => [id, true])))
+    }
+  }, [selectedCount, selected.length, data, rowId])
+
+  const view = enableColumnVisibility && columnVisibilityTrigger !== false ? (
+    <InventoryView compact={compact} onCompact={setCompact}
+      options={table.getAllColumns().flatMap(c => {
+        const label = c.columnDef.meta?.headerTitle
+        return label && c.getCanHide() && c.id !== 'actions' ? [{ id: c.id, label }] : []
+      })}
+      visibility={columnVisibility}
+      onVisibility={(id, value) => setColumnVisibility(current => ({ ...current, [id]: value }))}
     />
   ) : null
-
-  const headerActions = actions ? (
-    <div className="flex items-center gap-2">
-      {columnVisibilityAction}
-      {actions}
-    </div>
-  ) : (
-    columnVisibilityAction
-  )
-
-  const hasHeader = Boolean(title || description || actions || toolbar || showColumnVisibilityTrigger)
-
-  if (data.length === 0) {
-    return (
-      <Frame dense variant="default" spacing="sm" className={cn('w-full min-w-0', className)}>
-        {hasHeader ? (
-          <DataGridSectionHeader title={title} description={description} actions={headerActions} toolbar={toolbar} />
-        ) : null}
-        <FramePanel className="flex min-h-72 w-full flex-col items-center justify-center">
-          <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
-        </FramePanel>
-      </Frame>
-    )
-  }
-
-  const gridBody = (
-    <FrameDataGridBody
-      table={table}
-      data={data}
-      emptyTitle={emptyTitle}
-      onRowClick={onRowClick}
-      dense={dense}
-      virtualization={virtualization}
-      height={height}
-      footerContent={footerContent}
-      showPagination={showPagination}
-      enableColumnVisibility={enableColumnVisibility}
-      columnsPinnable={enablePinning}
-      horizontalScroll={horizontalScroll}
-      tableWidth={tableWidth}
-    />
-  )
+  const selection = !controlledSelection && selectedCount > 0 ? (
+    <Button size="sm" type="button" variant="outline" aria-label="Снять выделение"
+      onClick={() => { setInternalSelection({}); onRowSelectionChange?.([]) }}>
+      Выбрано {selectedCount} <XIcon data-icon="inline-end" />
+    </Button>
+  ) : null
 
   return (
-    <Frame dense variant="default" spacing="sm" className={cn('w-full min-w-0', className)}>
-      {hasHeader ? (
-        <DataGridSectionHeader title={title} description={description} actions={headerActions} toolbar={toolbar} />
-      ) : null}
-      <FramePanel className="p-0 shadow-none!">{gridBody}</FramePanel>
+    <Frame dense variant="default" spacing="sm"
+      className={cn('inventory-grid w-full min-w-0', compact && 'inventory-compact', className)}>
+      {(title || description || actions || (inventory && toolbar)) && (
+        <DataGridSectionHeader title={title} description={description} actions={actions}
+          toolbar={inventory && toolbar} />
+      )}
+      <GridTools.Provider value={{ view, selection }}>
+        <DataGridSectionHeader toolbar={inventoryBar ?? toolbar} />
+      </GridTools.Provider>
+      {!data.length ? (
+        <FramePanel className="flex min-h-72 w-full flex-col items-center justify-center">
+          <EmptyState title={reset ? 'Ничего не найдено' : emptyTitle}
+            description={reset ? 'Измените запрос или сбросьте фильтры' : emptyDescription}
+            action={reset ? <Button variant="outline" onClick={reset}>Сбросить фильтры</Button> : emptyAction} />
+        </FramePanel>
+      ) : (
+        <FramePanel className="p-0 shadow-none!">
+          <FrameDataGridBody
+            table={table}
+            data={data}
+            emptyTitle={emptyTitle}
+            onRowClick={onRowClick}
+            dense={dense || compact}
+            virtualization={virtualization}
+            height={height}
+            footerContent={footerContent}
+            showPagination={showPagination}
+            enableColumnVisibility={enableColumnVisibility}
+            columnsPinnable={enablePinning}
+            horizontalScroll={horizontalScroll}
+            tableWidth={tableWidth}
+          />
+        </FramePanel>
+      )}
     </Frame>
   )
 }
@@ -557,7 +578,6 @@ export function columnDefFromDataGrid<T extends object>(
             <DataGridColumnHeader
               column={column}
               title={title}
-              icon={<Icon />}
               pinnable={pinnable}
             />
           )
@@ -571,8 +591,8 @@ export function columnDefFromDataGrid<T extends object>(
       maxSize: c.maxSize,
       meta: {
         headerTitle: title || undefined,
-        cellClassName: c.className,
-        headerClassName: c.headerClassName,
+        cellClassName: cn(c.className, c.key === 'actions' && 'grid-actions'),
+        headerClassName: cn(c.headerClassName, c.key === 'actions' && 'grid-actions'),
       },
     }
   })

@@ -31,7 +31,7 @@ export const DEFAULT_APP_SWITCHER_CONFIG: AppSwitcherConfig = {
     {
       id: 'vps',
       name: 'VPS Tracker',
-      subtitle: 'Учёт виртуальных серверов',
+      subtitle: `v${__APP_VERSION__}`,
       url: 'https://vps.shnt.top',
       icon: 'server',
     },

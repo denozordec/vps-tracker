@@ -2,50 +2,42 @@ import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import {
-  PlusIcon,
-  Trash2Icon,
-  ArrowDownUpIcon,
-  CalendarIcon,
-  UserRoundIcon,
-  ArrowLeftRightIcon,
-  CoinsIcon,
-  StickyNoteIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ScaleIcon,
-} from 'lucide-react'
+import { PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
-import { Badge } from '@/components/reui/badge'
-import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
-import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack } from '@/components/data-grid-cells'
+import { JournalTable } from '@/components/domain/journal-table'
+import { journalContext, ledgerSearch } from '@/lib/finance-journal'
+import { BalanceReconciliation } from '@/components/domain/balance-reconciliation'
+import { balanceReconciliation } from '@/lib/balance-reconciliation'
+import { CountedLineTabs } from '@/components/counted-line-tabs'
 import { CrudListPage } from '@/components/crud-list-page'
-import { KpiStatGrid } from '@/components/reui-kit'
-import { KpiStatGridSkeleton, TableSkeleton } from '@/components/skeletons'
-import { ConfirmDialog } from '@/components/confirm-dialog'
+import { SectionHeading } from '@/components/section-heading'
+import { journalDate } from '@/components/domain/finance-journal'
+import { TableSkeleton } from '@/components/skeletons'
+import { RowActions } from '@/components/row-actions'
 import { BalanceEntrySheet, balanceEntryFormDefaults } from '@/components/domain/balance-entry-sheet'
 import type { BalanceLedgerFormValues } from '@/lib/schemas'
 import type { BalanceLedgerRow } from '@/types/entities'
 import { formatCurrency } from '@/lib/format'
-import { accountSelectLabel } from '@/lib/billmanager'
 
 export const Route = createFileRoute('/_auth/balance')({
+  validateSearch: search => ledgerSearch.parse(search),
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(snapshotQueryOptions()),
   component: BalancePage,
 })
 
 function BalancePage() {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const { accounts, providerById, transactionCurrency, transactionValue } = useMemo(
+  const money = useMemo(
     () => transactionAmounts(snapshot, ratesData),
     [snapshot, ratesData],
   )
@@ -56,7 +48,7 @@ function BalancePage() {
     mutationFn: (r: BalanceLedgerFormValues) => api.create('balanceLedger', r as unknown as BalanceLedgerRow),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
-      toast.success('Запись добавлена')
+      toast.success('Запись добавлена', { position: 'bottom-right' })
       setOpen(false)
     },
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
@@ -65,112 +57,45 @@ function BalancePage() {
     mutationFn: (id: string) => api.remove<BalanceLedgerRow>('balanceLedger', id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
-      toast.success('Запись удалена')
+      toast.success('Запись удалена', { position: 'bottom-right' })
     },
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
   })
 
   const openCreate = () => {
-    setFormDefaults(balanceEntryFormDefaults(snapshot?.providerAccounts[0]?.id ?? ''))
+    const { providerAccountId, currency } = journalContext(snapshot, search.view ? {} : search)
+    setFormDefaults({
+      ...balanceEntryFormDefaults(providerAccountId), currency,
+      direction: search.view ? 'credit' : search.kind ?? 'credit',
+    })
     setOpen(true)
   }
 
-
-  const columns: DataGridColumn<BalanceLedgerRow>[] = [
-    {
-      key: 'date',
-      header: 'Дата',
-      icon: CalendarIcon,
-      cell: (r) => <span className="tabular-nums">{r.date}</span>,
-    },
-    {
-      key: 'account',
-      header: 'Аккаунт',
-      icon: UserRoundIcon,
-      sortValue: (r) => {
-        const acc = accounts.get(r.providerAccountId)
-        return acc ? accountSelectLabel(acc, providerById) : ''
-      },
-      cell: (r) => {
-        const acc = accounts.get(r.providerAccountId)
-        if (!acc) return '—'
-        const providerName = providerById.get(acc.providerId)?.name ?? '—'
-        return dataGridCellStack(acc.name, providerName)
-      },
-    },
-    {
-      key: 'dir',
-      header: 'Движение',
-      icon: ArrowLeftRightIcon,
-      cell: (r) => (
-        <Badge
-          variant={r.direction === 'credit' ? 'success-light' : 'destructive-light'}
-          size="sm"
-          radius="full"
-        >
-          <ArrowDownUpIcon data-icon="inline-start" />
-          {r.direction === 'credit' ? 'Приход' : 'Списание'}
-        </Badge>
-      ),
-    },
-    {
-      key: 'amount',
-      header: 'Сумма',
-      icon: CoinsIcon,
-      headerClassName: 'text-right',
-      className: 'text-right',
-      sortValue: transactionValue,
-      cell: (r) => (
-        <span className={`tabular-nums font-medium ${r.direction === 'credit' ? '' : 'text-destructive'}`}>
-          {r.direction === 'credit' ? '+' : '−'}
-          {formatCurrency(Number(r.amount), transactionCurrency(r))}
-        </span>
-      ),
-    },
-    {
-      key: 'note',
-      header: 'Заметка',
-      icon: StickyNoteIcon,
-      cell: (r) => <span className="text-muted-foreground">{r.note || '—'}</span>,
-    },
-    {
-      key: 'actions',
-      header: '',
-      sortable: false,
-      className: 'w-16 text-right',
-      cell: (r) => (
-        <ConfirmDialog
-          trigger={
-            <Button variant="ghost" size="icon-sm" aria-label="Удалить">
-              <Trash2Icon />
-            </Button>
-          }
-          title="Удалить запись?"
-          confirmLabel="Удалить"
-          destructive
-          onConfirm={() => delMut.mutate(r.id)}
-        />
-      ),
-    },
-  ]
-
+  const reconciliation = search.view === 'reconcile'
+  const accounts = useMemo(() => snapshot ? balanceReconciliation(snapshot) : [], [snapshot])
+  const mismatches = accounts.filter(a => a.status === 'mismatch').length
   const rows = snapshot?.balanceLedger ?? []
-  const baseCurrency = (snapshot?.settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-  let totalCredit = 0
-  let totalDebit = 0
-  for (const row of rows) {
-    if (row.direction === 'credit') totalCredit += transactionValue(row)
-    if (row.direction === 'debit') totalDebit += transactionValue(row)
-  }
 
   return (
     <CrudListPage
       title="Баланс и списания"
       description="Журнал движений по аккаунтам"
+      heading={
+        <SectionHeading kind="balance" title="Баланс и списания" meta={snapshot && !isError && (
+          <>
+            <span>Аккаунты <b>{accounts.length}</b></span>
+            <span data-health={mismatches ? 'warning' : undefined}>Расхождения <b>{mismatches}</b></span>
+          </>
+        )} tools={<CountedLineTabs listClassName="list-status-tabs"
+          value={reconciliation ? 'reconcile' : 'journal'}
+          tabs={[{ id: 'journal', label: 'Движения' }, { id: 'reconcile', label: 'Сверка' }]}
+          onValueChange={view => void navigate({ search: { ...search, view: view === 'reconcile' ? 'reconcile' : undefined } })}
+        />} />
+      }
       actions={
-        <Button onClick={openCreate}>
+        <Button size="sm" onClick={openCreate}>
           <PlusIcon data-icon="inline-start" />
-          Добавить запись
+          Добавить<span className="max-[380px]:sr-only"> запись</span>
         </Button>
       }
       data={snapshot}
@@ -178,13 +103,8 @@ function BalancePage() {
       isError={isError}
       error={error}
       onRetry={() => refetch()}
-      skeleton={
-        <div className="flex flex-col gap-4">
-          <KpiStatGridSkeleton count={3} />
-          <TableSkeleton />
-        </div>
-      }
-      empty={rows.length === 0}
+      skeleton={<TableSkeleton />}
+      empty={!reconciliation && rows.length === 0}
       emptyTitle="Записей нет"
       emptyDescription="Добавьте движение по балансу аккаунта"
       emptyAction={
@@ -207,52 +127,21 @@ function BalancePage() {
         ) : null
       }
     >
-      {() => (
-          <div className="flex flex-col gap-4">
-            <KpiStatGrid
-              items={[
-                {
-                  label: 'Всего приходов',
-                  value: formatCurrency(totalCredit, baseCurrency),
-                  icon: <ArrowDownIcon className="size-4" />,
-                  hint: baseCurrency,
-                },
-                {
-                  label: 'Всего списаний',
-                  value: formatCurrency(totalDebit, baseCurrency),
-                  icon: <ArrowUpIcon className="size-4" />,
-                  hint: baseCurrency,
-                },
-                {
-                  label: 'Чистый баланс',
-                  value: formatCurrency(totalCredit - totalDebit, baseCurrency),
-                  icon: <ScaleIcon className="size-4" />,
-                  hint: `${rows.length} записей`,
-                },
-              ]}
+      {data => reconciliation ? (
+        <BalanceReconciliation snapshot={data} rates={ratesData}
+          onOpenLedger={account => void navigate({ search: { account } })} />
+      ) : (
+        <JournalTable ledger entries={data.balanceLedger} snapshot={data} rates={ratesData} money={money}
+          filters={search} onFilters={next => void navigate({ search: ledgerSearch.parse(next), replace: true, resetScroll: false })}
+          actions={row => (
+            <RowActions
+              onDelete={() => delMut.mutate(row.id)}
+              deleteTitle="Удалить запись?"
+              deleteDescription={`${row.direction === 'credit' ? 'Приход' : 'Списание'} · ${formatCurrency(row.amount, money.transactionCurrency(row))} · ${journalDate(row.date)}`}
             />
-            <ResourcePage
-              title="Движения по аккаунтам"
-              description="Журнал баланса · удаление записи с подтверждением"
-              columns={columnDefFromDataGrid(columns)}
-              data={rows}
-              getRowId={(r) => r.id}
-              footerContent={
-                <div className="flex flex-wrap justify-end gap-6 px-3 py-2 text-sm tabular-nums">
-                  <span>
-                    Приходы: <b className="text-foreground">{formatCurrency(totalCredit, baseCurrency)}</b>
-                  </span>
-                  <span>
-                    Списания: <b className="text-foreground">{formatCurrency(totalDebit, baseCurrency)}</b>
-                  </span>
-                  <span>
-                    Итого: <b className="text-foreground">{formatCurrency(totalCredit - totalDebit, baseCurrency)}</b>
-                  </span>
-                </div>
-              }
-            />
-          </div>
-        )}
+          )}
+        />
+      )}
     </CrudListPage>
   )
 }

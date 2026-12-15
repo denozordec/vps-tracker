@@ -1,0 +1,145 @@
+.console-body [data-slot=frame] > [data-slot=frame-panel-header]:has(.list-filters-bar, .table-status) {
+  padding: 10px 10px 10px 12px;
+}
+.table-status, .list-status-tabs {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+}
+.list-status-tabs {
+  display: flex;
+  width: fit-content;
+  height: 34px;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--muted);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.list-status-tabs > button {
+  flex: none;
+  height: 28px;
+  min-height: 0;
+  padding: 0 10px;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.list-status-tabs > button::after { display:none; }
+.list-status-tabs > button:hover { color:var(--foreground); }
+.list-status-tabs > button:is([aria-selected=true],[aria-pressed=true],[data-pressed]) {
+  color: var(--foreground);
+  background: var(--card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}
+.dark .list-status-tabs > button:is([aria-selected=true],[aria-pressed=true],[data-pressed]) {
+  background:var(--background);
+}
+.list-status-tabs > button .font-mono {
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: 500 12px/20px var(--font-mono);
+}
+.list-status-tabs > button:is([aria-selected=true],[aria-pressed=true],[data-pressed]) .font-mono {
+  background: color-mix(in oklch, var(--foreground) 12%, transparent);
+}
+
+html:has(.list-filters-bar, .resource-toolbar) { scrollbar-gutter:stable; }
+.list-filters-bar { container: filterbar / inline-size; }
+.list-filters-bar .list-search {
+  flex: 1 1 154px;
+  min-width: 120px;
+}
+.list-filters-bar :is(.table-status,.account-status) { margin-right:4px; }
+.list-search input {
+  height:32px;
+  border-radius:10px;
+  font-size:13px;
+  line-height:1.4;
+  background:color-mix(in oklch,var(--foreground) 4.5%, transparent);
+}
+.list-search > svg { width:14px; height:14px; }
+/* Переносим условия на новую строку, чтобы открытое меню оставалось на месте. */
+.list-filters-bar:has([data-slot=button-group], .list-filter-results) { row-gap:5px; }
+.list-filters-bar:has([data-slot=button-group], .list-filter-results)::after {
+  content:"";
+  flex-basis:100%;
+}
+.list-filters-bar [data-slot=button-group] {
+  order:1;
+  max-width:100%;
+  overflow-x:auto;
+}
+.list-filters-bar [data-slot=button-group] > :first-child { white-space:nowrap; }
+.list-filters-bar [data-slot=button-group] input[type=text] { min-width:70px; }
+.list-filter-results { margin-left:auto; }
+.list-filter-results:has([data-slot=badge]) { width:100%; }
+.list-filter-results:has([data-slot=badge]) > :first-child { margin-right:auto; }
+.list-filter-results [data-slot=button] { height:26px; font-size:12px; }
+.grouped-filters {
+  padding:12px 14px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-xl);
+  background:color-mix(in oklch, var(--muted) 42%,transparent);
+}
+@container filterbar (max-width: 644px) {
+  .list-filters-bar .table-status { width:100%; margin:0; }
+  .table-status .list-status-tabs { width:100%; justify-content:flex-start; }
+  .list-status-tabs > button { flex:1 0 auto; }
+}
+@container filterbar (max-width: 765px) {
+  .list-filters-bar .account-status { width:100%; margin:0; }
+  .account-status > button { flex:1 0 auto; }
+}
+.account-status .account-short { display:none; }
+@container filterbar (max-width: 490px) {
+  .account-status .account-label { display:none; }
+  .account-status .account-short { display:inline; }
+}
+@container filterbar (max-width: 410px) {
+  .list-filters-bar .list-search { flex-basis:110px; min-width:100px; }
+  .list-status-tabs > button { padding-inline:5px; gap:4px; font-size:12px; }
+}
+@container filterbar (max-width: 320px) {
+  .list-filters-bar .list-status-tabs > button { padding-inline:3px; gap:3px; }
+}
+@media (max-width: 540px) {
+  .console-body [data-slot=frame] > [data-slot=frame-panel-header]:has(.list-filters-bar, .table-status) { padding:8px; }
+  .list-status-tabs > button { padding-inline:5px; gap:4px; font-size:12px; }
+}
+
+/* Размеры и прокрутка списка VPS для всех реестров. */
+.inventory-grid [data-slot=scroll-area-viewport] { container:vps-table / inline-size; max-height:560px; scroll-padding-inline-end:54px; }
+.inventory-grid [data-slot=data-grid-table-viewport] { overflow:visible; max-height:none; }
+.inventory-grid [data-slot=data-grid-table] :is(th,td) { padding-inline:8px; }
+.inventory-grid [data-slot=data-grid-table] :is(th,td):first-child { padding-left:14px; }
+.inventory-grid [data-slot=data-grid-table] td:last-child { padding-right:12px; }
+.inventory-grid [data-slot=data-grid-table] .grid-actions { position:sticky; right:0; z-index:1; }
+.inventory-grid [data-slot=data-grid-table] td.grid-actions { background:var(--card); }
+.inventory-grid:is(.inventory-compact,.vps-list-compact,.compact) [data-slot=data-grid-table] tbody td {
+  height:48px;
+  padding-block:3px;
+}
+.inventory-grid :is(th,td).grid-select { text-align:left; }
+.inventory-grid [data-slot=data-grid-table] tbody tr:hover:not([data-state=selected]) > td.grid-actions {
+  background:color-mix(in oklch,var(--muted) 55%,var(--card));
+}
+.inventory-grid [data-slot=data-grid-table] tr[data-state=selected] > td.grid-actions {
+  background:color-mix(in oklch,var(--chart-1) 14%,var(--card));
+}
+@container vps-table (max-width:1120px) {
+  .inventory-grid [data-slot=data-grid-table] :is(th,td) { padding-inline:6px; }
+}
+@container vps-table (max-width:640px) {
+  .inventory-grid [data-slot=data-grid-table] :is(th,td):first-child { padding-left:10px; }
+  .inventory-grid [data-slot=data-grid-table] .grid-actions { box-shadow:-1px 0 var(--border); }
+}

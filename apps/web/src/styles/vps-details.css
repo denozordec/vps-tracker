@@ -1,0 +1,187 @@
+.vps-record {
+  container: record / inline-size;
+  overflow-wrap: anywhere;
+}
+.console-body .vps-record { gap: 16px; }
+.vps-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(39%, 515px) auto;
+  align-items: center;
+  column-gap: 16px;
+}
+.vps-identity .section-art { grid-area: 1 / 2; width: 100%; min-width: 0; }
+.vps-identity-meta > span + span::before {
+  content: '·';
+  margin-right: 8px;
+}
+.vps-price { display: grid; justify-items: end; gap: 4px; font-variant-numeric: tabular-nums; }
+.vps-date { display: flex; gap: 5px; align-items: center; color: var(--muted-foreground); font-size: 13px; }
+.vps-date[data-urgency] { padding: 2px 6px; border-radius: 6px; background: color-mix(in oklch, var(--tone) 12%, transparent); }
+.vps-date[data-urgency="soon"] { --tone: var(--warning); color: var(--warning-foreground); }
+.dark .vps-date[data-urgency="soon"] { color: var(--warning); }
+.vps-date[data-urgency="overdue"] { --tone: var(--destructive); color: var(--destructive-foreground); }
+.dark .vps-date[data-urgency="overdue"] { color: var(--destructive); }
+.vps-positive { color: var(--success-foreground); }
+.dark .vps-positive { color: var(--success); }
+.vps-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(345px, 1fr);
+  gap: 16px;
+}
+.vps-layout [data-slot="frame-panel-header"] { flex-wrap: wrap; }
+.vps-layout .text-sm { font-size: 13px; }
+.vps-specs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  border-bottom: 1px solid var(--border);
+  flex: 1;
+  align-items: center;
+  padding-block: 16px;
+}
+.vps-specs > div { padding-inline: clamp(12px,1.8cqi,26px); }
+.vps-specs > div + div { border-left: 1px solid var(--border); }
+.vps-specs dt { font-size: 12px; color: var(--muted-foreground); }
+.vps-specs dd {
+  font-size: clamp(16px,1.9cqi,21px);
+  font-weight: 600;
+  letter-spacing: -.025em;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.vps-facts { padding-inline: 16px; }
+.vps-fact {
+  display: grid;
+  grid-template-columns: minmax(0,auto) minmax(0,1fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  font-size: 13px;
+  padding-block: 8px;
+}
+.vps-fact + .vps-fact { border-top: 1px solid var(--border); }
+.vps-fact dt { color: var(--muted-foreground); font-size: 13px; }
+.vps-fact dd {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  text-align: right;
+  font-weight: 500;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.vps-fact .font-mono { font-size: 13px; user-select: all; }
+.vps-fact dd > div { max-width: 100%; }
+.vps-fact dd > div > div { justify-content: end; }
+.vps-location-map {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  height: 126px;
+  background: color-mix(in oklab, var(--card) 86%,var(--chart-1));
+  border-bottom: 1px solid var(--border);
+  color: var(--chart-1);
+}
+.vps-location-map svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: color-mix(in oklab,var(--muted-foreground) 16%,var(--card));
+  stroke: color-mix(in oklab,var(--muted-foreground) 50%,var(--card));
+  stroke-width: .8;
+  stroke-linejoin: round;
+}
+.vps-location-map svg .is-location {
+  fill: color-mix(in oklab, var(--chart-1) 34%,var(--card));
+  stroke: var(--chart-1);
+}
+.vps-location-map::after {
+  content:'';
+  position:absolute;
+  inset:0;
+  background-image: linear-gradient(to right, currentColor 1px, transparent 1px),linear-gradient(to bottom, currentColor 1px, transparent 1px);
+  background-size: 36px 36px;
+  opacity: .09;
+}
+.city-pin, .city-label { position: absolute; z-index: 1; left: 50%; top: 50%; }
+.city-pin {
+  width: 13px;
+  height: 13px;
+  transform: translate(-50%,-50%);
+  border-radius: 50%;
+  border: 2px solid white;
+  background: var(--chart-1);
+  box-shadow: 0 0 0 6px color-mix(in oklch,currentColor 34%,transparent),
+              0 0 0 14px color-mix(in oklch,currentColor 17%,transparent),
+              0 0 25px 8px color-mix(in oklch,currentColor 52%,transparent);
+}
+.city-label {
+  transform: translate(17px,-50%);
+  font: 500 12px var(--font-mono);
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 10%);
+}
+
+@container record (max-width: 935px) {
+  .vps-layout { grid-template-columns: minmax(0, 1.3fr) minmax(324px,1fr); }
+  .vps-specs > div { padding-inline: 12px; }
+  .vps-facts { padding-inline: 13px; }
+}
+@container record (width > 785px) {
+  .vps-finance { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vps-finance .vps-facts { display: grid; flex: 1; }
+  .vps-balance { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+  .vps-balance .vps-fact { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .vps-balance .vps-fact:nth-child(2) { border-top: 0; }
+  .vps-balance dd { justify-content: flex-start; text-align: left; }
+}
+@container record (max-width: 785px) {
+  .vps-layout { grid-template-columns: minmax(0,1fr); }
+  .vps-identity { grid-template-columns: minmax(0,1fr) 32% auto; gap: 12px; }
+  .vps-identity h2 { font-size: 20px; }
+  .vps-location-map { height: 154px; }
+}
+@container record (max-width: 645px) {
+  .vps-identity { grid-template-columns: minmax(0, 1fr) 39%; }
+  .vps-price {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 3px 10px;
+  }
+  .vps-price strong { font-size: 16px; }
+  .vps-date { font-size: 12px; }
+  .vps-identity-meta > span + span::before { display: none; }
+  .vps-location-map { height: 130px; }
+}
+@container record (max-width: 505px) {
+  .vps-specs { grid-template-columns: repeat(2,1fr); row-gap: 18px; padding-block: 15px; }
+  .vps-specs > div:nth-child(odd) { border-left: none; }
+  .vps-specs dd { margin-top: 3px; }
+  .vps-identity h2 { font-size: 18px; }
+  .vps-identity-meta { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .vps-price > div { font-size: 12px; }
+  .vps-record [data-slot="tabs-list"][data-variant=line]:not(.list-status-tabs) > [data-slot="tabs-trigger"] {
+    padding-inline: 5px;
+    gap: 4px;
+    font-size: 13px;
+  }
+}
+@container record (max-width: 350px) {
+  .vps-record [data-slot="tabs-list"][data-variant=line]:not(.list-status-tabs) > [data-slot="tabs-trigger"] {
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+}

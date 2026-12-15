@@ -5,11 +5,15 @@ import { useMemo, useState } from 'react'
 import {
   ArrowLeftIcon,
   BarChart3Icon,
-  CpuIcon,
+  CalendarIcon,
+  MapPinIcon,
+  CircleDotIcon,
+  CreditCardIcon,
+  GlobeIcon,
   PencilIcon,
   ServerIcon,
-  TrendingUpIcon,
   Trash2Icon,
+  UserRoundIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -18,26 +22,31 @@ import { api, ApiError } from '@/lib/api-client'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
 import { QueryState } from '@/components/query-state'
-import { KpiStatGrid } from '@/components/reui-kit'
+import { SectionHeading } from '@/components/section-heading'
+import { ServerIdentity, ServiceStatus, ServerTerm } from '@/components/domain/vps-inventory'
+import { CountryFlag } from '@/components/country-flag'
+import { dataGridCellStack, dataGridCellWithFlag } from '@/components/data-grid-cells'
+import { ProjectColorDot } from '@/components/project-color-dot'
+import '@/styles/vps-inventory.css'
+import '@/styles/projects.css'
 import { EmptyState } from '@/components/empty-state'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
+import { RowActions } from '@/components/row-actions'
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { StatusBadge } from '@/components/status-badge'
 import { ProjectEditSheet, projectFormDefaults } from '@/components/domain/project-edit-sheet'
 import type { ProjectFormValues } from '@/lib/schemas'
 import { Button } from '@cfdm/ui/components/button'
-import {
-  Frame,
-  FrameDescription,
-  FrameHeader,
-  FramePanel,
-  FrameTitle,
-} from '@/components/reui/frame'
+import { useIsMobile } from '@cfdm/ui/hooks/use-mobile'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { copyText } from '@/lib/clipboard'
-import { KpiStatGridSkeleton, TableSkeleton } from '@/components/skeletons'
+import { providerByIdMap } from '@/lib/billmanager'
+import { TableSkeleton } from '@/components/skeletons'
 import {
+  convertWithProviderRate,
   formatCurrency,
+  effectiveVpsTariffCurrency,
+  formatInProviderCurrency,
+  tariffTypeLabel,
+  vpsTariffComparableDailyRate,
   vpsTariffRateAmount,
 } from '@/lib/format'
 import { paidUntilDates } from '@/lib/paid-until'
@@ -63,6 +72,7 @@ function formatDisplayDate(value: string | Date): string {
 }
 
 function ProjectDetailPage() {
+  const compactHeader = useIsMobile(900)
   const { projectId } = Route.useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -134,56 +144,67 @@ function ProjectDetailPage() {
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
   })
 
+  const providers = providerByIdMap(snapshot?.providers ?? [])
+  const accounts = new Map(snapshot?.providerAccounts.map(a => [a.id, a.name]))
+  const host = (v: Vps) => providers.get(v.providerId)?.name || '—'
   const columns: DataGridColumn<Vps>[] = [
     {
-      key: 'ip',
-      header: 'IP / DNS',
-      cell: (v) => (
-        <div className="flex flex-col gap-0.5">
-          {v.ip ? (
-            <Button
-              type="button"
-              variant="link"
-              className="h-auto justify-start p-0 font-medium"
-              onClick={() => void copyText(v.ip, 'IP скопирован')}
-            >
-              {v.ip}
-            </Button>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          )}
-          {v.dns ? (
-            <Button
-              variant="link"
-              className="text-muted-foreground h-auto justify-start p-0 text-xs font-normal"
-              render={<Link to="/vps/$vpsId" params={{ vpsId: v.id }} />}
-            >
-              {v.dns}
-            </Button>
-          ) : null}
-        </div>
+      key: 'ip', header: 'Сервер', icon: GlobeIcon, size: 195,
+      sortValue: (v) => v.dns || v.ip || '',
+      cell: (v) => <ServerIdentity vps={v} />,
+    },
+    {
+      key: 'status', header: 'Статус', icon: CircleDotIcon, size: 122,
+      cell: (v) => <ServiceStatus vps={v} showHealth />,
+    },
+    {
+      key: 'account', header: 'Хостер', icon: UserRoundIcon, size: 154,
+      sortValue: host,
+      cell: v => dataGridCellStack(host(v), accounts.get(v.providerAccountId), 'gap-0.5'),
+    },
+    {
+      key: 'location', header: 'Размещение', icon: MapPinIcon, size: 145,
+      sortValue: (v) => v.city || v.country || '',
+      cell: (v) => dataGridCellWithFlag(
+        <CountryFlag country={v.country} />, v.city || v.country || '—', v.datacenter || (v.city && v.country),
       ),
     },
     {
-      key: 'status',
-      header: 'Статус',
-      cell: (v) => <StatusBadge status={v.status} />,
-    },
-    {
-      key: 'rate',
-      header: 'Тариф',
-      headerClassName: 'text-right',
-      className: 'text-right tabular-nums',
-      sortValue: (v) => vpsTariffRateAmount(v) ?? 0,
-      cell: (v) => formatCurrency(vpsTariffRateAmount(v) ?? 0, v.currency),
-    },
-    {
-      key: 'paidUntil',
-      header: 'Оплачено до',
-      cell: (v) => {
-        const paid = dates?.get(v.id)
-        return paid ? formatDisplayDate(paid) : '—'
+      key: 'tariff', header: 'Тариф', icon: CreditCardIcon, size: 118,
+      headerClassName: 'text-right [&>div]:justify-end',
+      className: 'text-right',
+      sortingFn: 'basic',
+      sortValue: v => {
+        const provider = providers.get(v.providerId)
+        return convertWithProviderRate(vpsTariffComparableDailyRate(v), effectiveVpsTariffCurrency(v, provider),
+          provider, snapshot?.settings ?? null, ratesData).value
       },
+      cell: (v) => {
+        const provider = providers.get(v.providerId)
+        const currency = effectiveVpsTariffCurrency(v, provider)
+        return dataGridCellStack(
+          formatInProviderCurrency(vpsTariffRateAmount(v), currency, provider, snapshot?.settings ?? null, ratesData),
+          v.tariffType === 'daily' ? 'за сутки' : 'в месяц', 'gap-0.5 tabular-nums',
+        )
+      },
+    },
+    {
+      key: 'paidUntil', header: 'Срок оплаты', icon: CalendarIcon, size: 126,
+      sortValue: (v) => dates?.get(v.id)?.getTime() ?? 0,
+      cell: (v) => <ServerTerm date={dates?.get(v.id)} daily={v.tariffType === 'daily'} />,
+    },
+    {
+      key: 'actions', header: '', sortable: false, enableHiding: false, size: 48, className: 'w-12 text-right',
+      cell: v => (
+        <RowActions
+          extra={[{
+            label: 'Открыть VPS', icon: ServerIcon,
+            onSelect: () => void navigate({ to: '/vps/$vpsId', params: { vpsId: v.id } }),
+          }]}
+          onEdit={v.access === 'shared' && v.grantPermission !== 'write' ? undefined
+            : () => void navigate({ to: '/vps', search: { edit: v.id } })}
+        />
+      ),
     },
   ]
 
@@ -199,7 +220,19 @@ function ProjectDetailPage() {
             : 'Карточка проекта'
         }
         actions={
-          project ? (
+          !project ? null : compactHeader ? (
+            <RowActions
+              extra={[
+                { label: 'К списку проектов', icon: ArrowLeftIcon, onSelect: () => void navigate({ to: '/projects' }) },
+                { label: 'Отчёт', icon: BarChart3Icon, onSelect: () => void navigate({ to: '/reports', search: { project: project.name } }) },
+                { label: 'VPS проекта', icon: ServerIcon, onSelect: () => void navigate({ to: '/vps', search: { project: project.name } }) },
+              ]}
+              onEdit={() => setEditOpen(true)}
+              deleteTitle="Удалить проект?"
+              deleteDescription={`«${project.name}» будет удалён без возможности восстановления.`}
+              onDelete={projectVps.length || delMut.isPending ? undefined : () => delMut.mutate()}
+            />
+          ) : (
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" render={<Link to="/projects" />}>
                 <ArrowLeftIcon data-icon="inline-start" />
@@ -253,7 +286,7 @@ function ProjectDetailPage() {
                 />
               )}
             </div>
-          ) : null
+          )
         }
       />
       <QueryState
@@ -262,12 +295,7 @@ function ProjectDetailPage() {
         isError={isError}
         error={error}
         onRetry={() => refetch()}
-        skeleton={
-          <div className="flex flex-col gap-4">
-            <KpiStatGridSkeleton count={3} />
-            <TableSkeleton />
-          </div>
-        }
+        skeleton={<TableSkeleton />}
       >
         {() =>
           !project ? (
@@ -282,47 +310,40 @@ function ProjectDetailPage() {
             />
           ) : (
             <div className="flex flex-col gap-4">
-              <KpiStatGrid
-                items={[
-                  {
-                    label: 'Активных VPS',
-                    value: activeVps.length,
-                    icon: <ServerIcon className="size-4" />,
-                    hint: `из ${projectVps.length}`,
-                  },
-                  {
-                    label: 'Расход/мес',
-                    value: formatCurrency(monthlyBurn, baseCurrency),
-                    icon: <TrendingUpIcon className="size-4" />,
-                    hint: `в ${baseCurrency}`,
-                  },
-                  {
-                    label: 'vCPU / RAM / Disk',
-                    value: `${resources.vcpu} / ${resources.ramGb} / ${resources.diskGb}`,
-                    icon: <CpuIcon className="size-4" />,
-                    hint: 'активные VPS',
-                  },
-                  {
-                    label: 'Последний платёж',
-                    value: lastPaymentDate ? formatDisplayDate(lastPaymentDate) : '—',
-                    icon: <TrendingUpIcon className="size-4" />,
-                  },
-                ]}
-              />
-              {project.notes?.trim() ? (
-                <Frame spacing="sm" className="w-full">
-                  <FrameHeader>
-                    <FrameTitle>Заметки</FrameTitle>
-                    <FrameDescription>Комментарии к проекту</FrameDescription>
-                  </FrameHeader>
-                  <FramePanel>
-                    <p className="text-sm whitespace-pre-wrap">{project.notes}</p>
-                  </FramePanel>
-                </Frame>
-              ) : null}
-              <ResourcePage
-                title="VPS проекта"
-                description={`${projectVps.length} серверов`}
+              <SectionHeading kind="projects" title={project.name} meta={<>
+                <span><ProjectColorDot color={project.color} /> Активных VPS <b>{activeVps.length} из {projectVps.length}</b></span>
+                <span>Последний платёж <b>{lastPaymentDate ? formatDisplayDate(lastPaymentDate) : '—'}</b></span>
+              </>} tools={<div className="project-rate">
+                <b>{formatCurrency(monthlyBurn, baseCurrency)}</b> в месяц
+              </div>} />
+              <div className="project-details">
+                {project.notes?.trim() && <p>{project.notes}</p>}
+                <div>
+                  <span>Ресурсы активных VPS</span>
+                  <b>{resources.vcpu} vCPU</b>
+                  <b>{resources.ramGb} ГБ ОЗУ</b>
+                  <b>{resources.diskGb} ГБ диска</b>
+                </div>
+              </div>
+              <ResourcePage<Vps>
+                key={projectId}
+                inventory={{
+                  placeholder: 'IP, DNS, хостер или город',
+                  search: v => [v.ip, v.dns, v.ipv6, ...(v.additionalIps ?? []), v.purpose, host(v),
+                    accounts.get(v.providerAccountId), v.country, v.city, v.datacenter],
+                  segments: [
+                    { label: 'Активные', test: v => v.status === 'active' },
+                    { label: 'На паузе', test: v => v.status === 'paused' },
+                    { label: 'Архив', test: v => v.status === 'archived' },
+                  ],
+                  facets: [
+                    { label: 'Хостер', value: host },
+                    { label: 'Аккаунт', value: v => accounts.get(v.providerAccountId) || '—' },
+                    { label: 'Страна', value: v => v.country || '—' },
+                    { label: 'Город', value: v => v.city || '—' },
+                    { label: 'Тариф', value: v => tariffTypeLabel(v.tariffType) },
+                  ],
+                }}
                 columns={columnDefFromDataGrid(columns)}
                 data={projectVps}
                 getRowId={(v) => v.id}

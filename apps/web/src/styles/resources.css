@@ -1,0 +1,35 @@
+.resources-view { container: resources / inline-size; }
+.allocation-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.allocation-panel > * { min-width: 0; }
+.allocation-panel:has(.allocation-chart) { grid-template-columns: 206px minmax(0, 1fr); }
+.allocation-chart [data-slot=frame-panel] { flex-direction: column; padding: 16px; }
+.allocation-ring { width: 164px; font-size: 16px; }
+.allocation-ring [data-slot=chart] { overflow: visible; }
+.allocation-ring > div:last-child > span:last-child { max-width: 74%; text-align: center; overflow-wrap: anywhere; }
+.allocation-filter {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 8px;
+  text-align: left;
+  font-weight: 500;
+}
+.allocation-filter:is(:hover, :focus-visible) span:nth-child(2) { text-decoration: underline; text-underline-offset: 3px; }
+.resources-view .resource-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.resources-view th.resource-number > div { justify-content: flex-end; }
+.resources-view td:not(.resource-number) { white-space: normal; overflow-wrap: anywhere; }
+.allocation-grid tfoot td { border-top: 1px solid var(--border); font-weight: 600; background: color-mix(in oklch, var(--muted) 32%, transparent); }
+.allocation-grid .allocation-metric { color: var(--foreground); font-weight: 600; background: color-mix(in oklch, var(--chart-1) 6%, var(--card)); }
+@container resources (max-width: 1010px) {
+  .allocation-panel:has(.allocation-chart) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .allocation-chart [data-slot=frame-panel] { flex-direction: row; flex-wrap: wrap; padding: 12px; }
+  .allocation-ring { width: 128px; font-size: 14px; }
+}
+@container resources (max-width: 370px) {
+  .allocation-chart [data-slot=frame-panel] { gap: 8px; padding: 8px; }
+  .allocation-ring { width: 110px; font-size: 13px; }
+}

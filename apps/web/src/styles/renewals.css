@@ -1,0 +1,167 @@
+.renewals-page {
+  container: renewals / inline-size;
+  font-variant-numeric: tabular-nums;
+}
+
+.renewal-toggle { display: none; }
+.renewal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 294px;
+  align-items: start;
+  gap: 16px;
+}
+
+.renewal-legend {
+  min-height: 40px;
+  background: color-mix(in oklch, var(--card), var(--muted) 55%);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.renewal-overdue { --tone: var(--destructive); }
+.renewal-soon { --tone: var(--warning); }
+.renewal-later { --tone: var(--muted-foreground); }
+
+.renewal-legend, .renewal-legend span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.renewal-legend { flex-wrap: wrap; column-gap: 12px; padding: 6px; }
+.renewal-legend span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.renewal-months {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  align-items: start;
+  gap: 1px;
+  background: var(--border);
+}
+
+.renewal-months [data-slot="calendar"] {
+  max-width: 100%;
+  padding: 12px 10px;
+  background: var(--card);
+  min-height: 100%;
+}
+
+.renewal-months [data-slot="calendar"] thead th { line-height: 26px; }
+.renewal-date-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 1;
+  height: 30px;
+  margin: 1px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+.renewal-date-cell:is(.renewal-overdue, .renewal-soon, .renewal-later) {
+  font-weight: 600;
+  background: color-mix(in oklch, var(--tone) 14%, transparent);
+  color: color-mix(in oklch, var(--tone) 60%, var(--foreground));
+}
+
+.renewal-date-cell.renewal-today { outline: 1px solid var(--foreground); outline-offset: -1px; }
+
+.renewal-date-cell[data-slot="tooltip-trigger"]:is(:hover, :focus-within) {
+  outline: 2px solid var(--tone);
+  outline-offset: 1px;
+}
+.renewal-date-cell[data-slot="tooltip-trigger"]:not([data-selected]) > button:is(:hover, :focus-visible) {
+  background: color-mix(in oklch, var(--tone) 14%, transparent);
+  color: var(--foreground);
+}
+.renewal-forecast { border-radius: 4px; cursor: help; }
+.renewal-forecast:is(:hover, :focus-visible) {
+  background: color-mix(in oklch, var(--primary) 8%, transparent);
+  outline: 2px solid color-mix(in oklch, var(--primary) 36%, transparent);
+}
+
+@container renewals (max-width: 1070px) {
+  .renewal-toggle { display: inline-flex; }
+  .renewal-layout { grid-template-columns: minmax(0, 1fr); }
+  .renewal-calendar { order: -1; }
+  .renewal-layout:not([data-open]) .renewal-calendar { display: none; }
+}
+@container renewals (max-width:300px) {
+  .renewal-toggle span { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+  .renewal-toggle { width:34px; height:34px; padding:0; }
+  .renewals-page .section-tools .list-status-tabs { flex:1; }
+  .renewals-page .section-tools .list-status-tabs > button { flex:1; }
+  .renewals-page .list-filters-bar .list-status-tabs > button { padding-inline:1px; gap:2px; }
+}
+
+.renewal-funding { container: funding / inline-size; }
+.funding-total { display:grid; cursor:help; }
+.funding-total span, .funding-row small, .funding-balance, .funding-reason {
+  font-size:12px;
+  color:var(--muted-foreground);
+}
+.funding-total span { display:flex; align-items:center; gap:5px; }
+.funding-total strong { font-size:20px; font-weight:600; letter-spacing:-.03em; }
+.funding-row {
+  --marker:var(--warning);
+  display:grid;
+  grid-template-columns:minmax(0,1.1fr) minmax(0,1.25fr) minmax(0,.8fr) auto 16px;
+  align-items:center;
+  width:100%;
+  gap:16px;
+  padding:12px 14px;
+  text-align:left;
+  font-size:13px;
+  cursor:pointer;
+}
+.funding-row + .funding-row { border-top:1px solid var(--border); }
+.funding-row[data-funding=covered] { --marker:var(--success); }
+.funding-row[data-funding=check] { --marker:var(--muted-foreground); }
+.funding-row:is(:hover,:focus-visible,[aria-pressed=true]) { background:color-mix(in oklch,var(--chart-1) 7%,transparent); }
+.funding-row:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.funding-row[aria-pressed=true] { box-shadow:inset 3px 0 var(--chart-1); }
+.funding-row b { color:var(--foreground); font-weight:500; }
+.funding-name, .funding-balance, .funding-date, .funding-value { display:grid; gap:2px; }
+.funding-name { grid-template-columns:16px minmax(0,1fr); column-gap:9px; overflow-wrap:anywhere; }
+.funding-name svg { grid-row:1/3; align-self:center; color:var(--marker); }
+.funding-balance { gap:6px; padding-right:10px; }
+.funding-meter { height:4px; background:var(--muted); border-radius:4px; }
+.funding-meter span { display:block; height:100%; background:var(--marker); border-radius:inherit; }
+.funding-reason { grid-column:2/4; }
+.funding-value { text-align:right; }
+.funding-value strong { font-size:15px; font-weight:600; }
+.funding-arrow { color:var(--muted-foreground); }
+.funding-row[aria-pressed=true] .funding-arrow { color:var(--chart-1); }
+
+@container funding (max-width:680px) {
+  .funding-row { grid-template-columns:minmax(0,1fr) auto; gap:10px; padding:12px; }
+  .funding-value { grid-row:1; grid-column:2; }
+  .funding-name { grid-row:1; grid-column:1; }
+  .funding-date { text-align:right; }
+  .funding-reason, .funding-row[data-funding=covered] .funding-balance { grid-column:1/-1; }
+  .funding-row[data-funding=covered] .funding-date, .funding-arrow { display:none; }
+  .funding-balance { padding-right:0; gap:4px; }
+  .funding-balance > span:first-child { flex-direction:column; }
+  .funding-row[data-funding=covered] .funding-balance > span:first-child { flex-direction:row; }
+}
+@container funding (max-width:555px) {
+  .funding-total { width:100%; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
+  .funding-total strong { font-size:17px; }
+  .renewal-funding :is(.table-status,.list-status-tabs) { width:100%; }
+  .renewal-funding .list-status-tabs > button { flex:1 0 auto; padding-inline:4px; gap:4px; font-size:12px; }
+}
+@container funding (max-width:325px) {
+  .renewal-funding .list-status-tabs > button { padding-inline:1px; gap:2px; }
+  .funding-name { grid-template-columns:minmax(0,1fr); }
+  .funding-name svg { display:none; }
+  .funding-row { padding-inline:9px; }
+}

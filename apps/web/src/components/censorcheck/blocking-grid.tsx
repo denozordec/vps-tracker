@@ -1,11 +1,11 @@
-import { useMemo, type ReactNode } from 'react'
-import { Link } from '@tanstack/react-router'
-import { ServerIcon, ShieldAlertIcon } from 'lucide-react'
+import { DataHint } from '@/components/data-hint'
+import { useMemo } from 'react'
+import { ProbeIdentity, probeGroup, type ProbeGridProps } from '@/components/censorcheck/probe-layout'
+import { ChartNoAxesColumnIcon, ServerIcon, ShieldAlertIcon } from 'lucide-react'
 
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack, dataGridCellWithIcon } from '@/components/data-grid-cells'
+import { dataGridCellStack } from '@/components/data-grid-cells'
 import { columnDefFromDataGrid, FrameDataGrid } from '@/components/reui-kit'
-import { CountryFlag } from '@/components/country-flag'
 import { Progress } from '@cfdm/ui/components/progress'
 import {
   collectProbeColumns,
@@ -15,7 +15,7 @@ import {
 } from './blocking-filters'
 import { resolveServiceIcon, ServiceGlyph } from './service-icons'
 import { StatusMatrixCell } from './status-matrix-cell'
-import { runHosterLabel, type CensorcheckRunDto } from './types'
+import type { CensorcheckRunDto } from './types'
 
 /** DNA data-grid-base-4: auto width + H-scroll + pin start. Preview: https://reui.io/preview/base/data-grid-base-4 */
 export const BLOCKING_MATRIX_GRID = {
@@ -23,70 +23,52 @@ export const BLOCKING_MATRIX_GRID = {
   horizontalScroll: true,
 }
 
-const MATRIX_CELL = 'w-16 min-w-16 px-1 text-center'
+const MATRIX_CELL = 'probe-result w-16 min-w-16'
 
 function vpsIdentityColumn(): DataGridColumn<CensorcheckRunDto> {
   return {
     key: 'vps',
     header: 'VPS / IP',
     headerTitle: 'VPS / IP',
+    headerClassName: 'probe-identity',
+    className: 'probe-identity',
     icon: ServerIcon,
     enableHiding: false,
     enablePinning: true,
     size: 240,
     minSize: 200,
     sortValue: (row) => row.vps?.dns || row.probePublicIp,
-    cell: (row) => {
-      const title = row.vps?.dns || row.probePublicIp
-      const ip = row.probePublicIp
-      const hoster = runHosterLabel(row)
-      const secondary = hoster ? `${ip} · ${hoster}` : ip
-      const link = row.matchedVpsId ? (
-        <Link
-          to="/vps/$vpsId"
-          params={{ vpsId: row.matchedVpsId }}
-          className="hover:text-primary font-medium"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {title}
-        </Link>
-      ) : (
-        <span className="font-medium">Unknown VPS</span>
-      )
-      return dataGridCellWithIcon(
-        <CountryFlag country={row.vps?.country} className="size-5" />,
-        dataGridCellStack(link, secondary),
-      )
-    },
+    cell: (row) => <ProbeIdentity run={row} />,
   }
 }
 
 export function BlockingVpsGrid({
   runs,
+  serviceKeys,
   onRowClick,
-  emptyAction,
-  toolbar,
-}: {
+  ...gridProps
+}: ProbeGridProps & {
   runs: CensorcheckRunDto[]
+  serviceKeys: Set<string>
   onRowClick: (run: CensorcheckRunDto) => void
-  emptyAction?: ReactNode
-  /** Фильтры и вид — в шапке рамки (MikrotikManager v2). */
-  toolbar?: ReactNode
 }) {
-  const serviceCols = useMemo(() => collectServiceColumns(runs), [runs])
+  const serviceCols = useMemo(() => collectServiceColumns(runs).filter(col => serviceKeys.has(col.key)), [runs, serviceKeys])
   const columns = useMemo((): DataGridColumn<CensorcheckRunDto>[] => {
     return [
       vpsIdentityColumn(),
       {
         key: 'availability',
         header: 'Доступно',
-        size: 150,
-        minSize: 130,
+        icon: ChartNoAxesColumnIcon,
+        className: 'probe-summary',
+        size: 124,
+        minSize: 90,
         sortValue: (row) => (row.summary.total ? row.summary.available / row.summary.total : 0),
         sortingFn: 'basic',
         cell: (row) => {
           const { available, total, blocked } = row.summary
-          const pct = total ? Math.round((available / total) * 100) : 0
+          if (!total) return <span className="text-xs text-muted-foreground">Нет данных</span>
+          const pct = Math.round((available / total) * 100)
           // Литералы целиком — Tailwind не видит классы, собранные шаблонной строкой.
           const bar =
             blocked > 0
@@ -95,17 +77,19 @@ export function BlockingVpsGrid({
                 ? '**:data-[slot=progress-indicator]:bg-warning'
                 : '**:data-[slot=progress-indicator]:bg-success'
           return (
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-sm font-medium tabular-nums">
-                {available}
-                <span className="text-muted-foreground text-xs font-normal"> из {total}</span>
-              </span>
-              <Progress
-                value={pct}
-                aria-label={`Доступно ${available} из ${total}`}
-                className={bar}
-              />
-            </div>
+            <DataHint tip={`Доступно ${available} из ${total} (${pct} %) · заблокировано ${blocked}`}>
+              <div className="flex min-w-0 flex-col gap-1" tabIndex={0}>
+                <span className="text-sm font-medium tabular-nums">
+                  {available}
+                  <span className="text-muted-foreground text-xs font-normal"> из {total}</span>
+                </span>
+                <Progress
+                  value={pct}
+                  aria-label={`Доступно ${available} из ${total}`}
+                  className={bar}
+                />
+              </div>
+            </DataHint>
           )
         },
       },
@@ -130,29 +114,25 @@ export function BlockingVpsGrid({
                 vpsLabel={row.vps?.dns || row.probePublicIp}
                 httpStatus={item?.httpStatus}
                 checkedAt={row.createdAt}
+                onSelect={() => onRowClick(row)}
               />
             )
           },
         }),
       ),
     ]
-  }, [serviceCols])
+  }, [serviceCols, onRowClick])
 
   return (
     <FrameDataGrid
-      title="Текущие пробы"
-      description="Доступность сервисов с каждого VPS"
-      toolbar={toolbar}
+      {...gridProps}
+      className="probe-matrix"
       columns={columnDefFromDataGrid(columns)}
       data={runs}
       rowId={(row) => row.id}
       dense
-      pagination={runs.length > 10}
       pinLeftColumnIds={['vps']}
       {...BLOCKING_MATRIX_GRID}
-      emptyTitle="Нет проверок"
-      emptyDescription="Запустите launcher на VPS, чтобы увидеть статусы блокировок."
-      emptyAction={emptyAction}
       onRowClick={onRowClick}
     />
   )
@@ -162,15 +142,11 @@ export function BlockingServiceGrid({
   groups,
   runs,
   onProbeClick,
-  emptyAction,
-  toolbar,
-}: {
+  ...gridProps
+}: ProbeGridProps & {
   groups: BlockingServiceRow[]
   runs: CensorcheckRunDto[]
   onProbeClick: (run: CensorcheckRunDto) => void
-  emptyAction?: ReactNode
-  /** Фильтры и вид — в шапке рамки (MikrotikManager v2). */
-  toolbar?: ReactNode
 }) {
   const probeCols = useMemo(() => collectProbeColumns(runs), [runs])
   const runById = useMemo(() => new Map(runs.map((row) => [row.id, row])), [runs])
@@ -181,23 +157,26 @@ export function BlockingServiceGrid({
         key: 'service',
         header: 'Сервис',
         headerTitle: 'Сервис',
+        headerClassName: 'probe-identity',
+        className: 'probe-identity',
         icon: ShieldAlertIcon,
         enableHiding: false,
         enablePinning: true,
         size: 180,
         minSize: 140,
         sortValue: (row) => row.serviceKey,
-        cell: (row) =>
-          dataGridCellWithIcon(
-            <ServiceGlyph serviceKey={row.serviceKey} />,
-            dataGridCellStack(row.serviceLabel, row.category),
-          ),
+        cell: (row) => (
+          <div className="probe-service flex items-center gap-2">
+            <ServiceGlyph serviceKey={row.serviceKey} />
+            {dataGridCellStack(row.serviceLabel, probeGroup(row.category), 'gap-0.5')}
+          </div>
+        ),
       },
       ...probeCols.map(
         (probe): DataGridColumn<BlockingServiceRow> => ({
           key: `probe:${probe.key}`,
           header: probe.label,
-          headerTitle: probe.title,
+          icon: ServerIcon,
           className: MATRIX_CELL,
           headerClassName: MATRIX_CELL,
           size: 72,
@@ -226,18 +205,14 @@ export function BlockingServiceGrid({
 
   return (
     <FrameDataGrid
-      title="Текущие пробы"
-      description="Доступность сервисов с каждого VPS"
-      toolbar={toolbar}
+      {...gridProps}
+      className="probe-matrix"
       columns={columnDefFromDataGrid(columns)}
       data={groups}
       rowId={(row) => row.id}
       dense
-      pagination={groups.length > 10}
       pinLeftColumnIds={['service']}
       {...BLOCKING_MATRIX_GRID}
-      emptyTitle="Нет сервисов"
-      emptyAction={emptyAction}
     />
   )
 }

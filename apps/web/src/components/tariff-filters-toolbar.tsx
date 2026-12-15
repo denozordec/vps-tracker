@@ -1,21 +1,11 @@
-import { useMemo } from 'react'
-import { SlidersHorizontalIcon, PlusIcon } from 'lucide-react'
+import { RU_FILTER_I18N } from '@/lib/filter-i18n'
+import { useMemo, useState } from 'react'
+import { FilterButton } from './inventory-filters'
 
-import { Button } from '@cfdm/ui/components/button'
-import { Checkbox } from '@cfdm/ui/components/checkbox'
-import { Label } from '@cfdm/ui/components/label'
-import { Separator } from '@cfdm/ui/components/separator'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@cfdm/ui/components/popover'
+import { CountedLineTabs } from '@/components/counted-line-tabs'
+import { InventoryView } from '@/components/reui-kit/inventory'
 
-import {
-  ListFiltersBar,
-  FilterToggleChip,
-  type FilterChip,
-} from '@/components/list-filters-bar'
+import { ListFiltersBar } from '@/components/list-filters-bar'
 import type { DataGridColumnVisibilityOption } from '@/lib/data-grid-column-visibility'
 import type { ColumnVisibilityState } from '@tanstack/react-table'
 
@@ -31,7 +21,6 @@ import {
   createFilter,
   type Filter,
   type FilterFieldConfig,
-  type FilterI18nConfig,
   type FilterOption,
   type CustomRendererProps,
 } from '@/components/reui/filters'
@@ -53,6 +42,7 @@ interface TariffsFiltersToolbarProps {
   locationOptions: { value: string; label: string }[]
   diskTypeOptions: string[]
   currencyOptions: string[]
+  candidates: ActiveTariff[]
   shownCount: number
   totalCount: number
   columnVisibilityOptions?: DataGridColumnVisibilityOption[]
@@ -83,70 +73,6 @@ function renderMinNumberField(
       </NumberField>
     </div>
   )
-}
-
-const RU_I18N: FilterI18nConfig = {
-  addFilter: 'Фильтр',
-  searchFields: 'Поиск поля…',
-  noFieldsFound: 'Поля не найдены.',
-  noResultsFound: 'Нет вариантов',
-  select: 'Выбрать…',
-  true: 'Да',
-  false: 'Нет',
-  min: 'Мин',
-  max: 'Макс',
-  to: 'до',
-  typeAndPressEnter: 'Введите и нажмите Enter',
-  selected: 'выбрано',
-  selectedCount: 'выбрано',
-  percent: '%',
-  defaultCurrency: '₽',
-  defaultColor: '#000000',
-  addFilterTitle: 'Добавить фильтр',
-  operators: {
-    is: '=',
-    isNot: '≠',
-    isAnyOf: 'любое из',
-    isNotAnyOf: 'не любое из',
-    includesAll: 'включает все',
-    excludesAll: 'исключает все',
-    before: 'до',
-    after: 'после',
-    between: 'между',
-    notBetween: 'не между',
-    contains: 'содержит',
-    notContains: 'не содержит',
-    startsWith: 'начинается с',
-    endsWith: 'заканчивается на',
-    isExactly: 'точно',
-    equals: '=',
-    notEquals: '≠',
-    greaterThan: '>',
-    lessThan: '<',
-    overlaps: 'пересекается',
-    includes: 'включает',
-    excludes: 'исключает',
-    includesAllOf: 'включает все из',
-    includesAnyOf: 'включает любое из',
-    empty: 'пусто',
-    notEmpty: 'не пусто',
-  },
-  placeholders: {
-    enterField: (t) => `Введите ${t}…`,
-    selectField: 'Выбрать…',
-    searchField: (n) => `Поиск: ${n.toLowerCase()}…`,
-    enterKey: 'Введите ключ…',
-    enterValue: 'Введите значение…',
-  },
-  helpers: {
-    formatOperator: (op) => op.replace(/_/g, ' '),
-  },
-  validation: {
-    invalidEmail: 'Некорректный email',
-    invalidUrl: 'Некорректный URL',
-    invalidTel: 'Некорректный телефон',
-    invalid: 'Некорректный формат',
-  },
 }
 
 function getTariffProviderId(
@@ -208,13 +134,16 @@ export function TariffsFiltersToolbar({
   locationOptions,
   diskTypeOptions,
   currencyOptions,
+  candidates,
   shownCount,
   totalCount,
   columnVisibilityOptions,
   columnVisibility,
   onColumnVisibilityChange,
 }: TariffsFiltersToolbarProps) {
-  const reuiFilters = useMemo<(Filter<string> | Filter<number>)[]>(() => stateToFilters(filters), [filters])
+  // Редактор ReUI привязывает фокус к ID даже у ещё не заполненного фильтра.
+  const [draft, setDraft] = useState<{ state: TariffFiltersState; items: Filter[] }>()
+  const reuiFilters = useMemo(() => draft?.state === filters ? draft.items : stateToFilters(filters), [filters, draft])
 
   const fields = useMemo<(FilterFieldConfig<string> | FilterFieldConfig<number>)[]>(() => {
     const count = (pred: (t: ActiveTariff) => boolean) => tariffs.filter(pred).length
@@ -266,7 +195,7 @@ export function TariffsFiltersToolbar({
       { key: 'currency', label: 'Валюта', type: 'multiselect' as const, options: currencyOpts, defaultOperator: 'is_any_of' },
       {
         key: 'minVcpu',
-        label: 'vCPU ≥',
+        label: 'vCPU',
         type: 'custom' as const,
         defaultOperator: 'is',
         operators: [{ value: 'is', label: '≥' }],
@@ -275,7 +204,7 @@ export function TariffsFiltersToolbar({
       },
       {
         key: 'minRamGb',
-        label: 'RAM ≥',
+        label: 'ОЗУ, ГБ',
         type: 'custom' as const,
         defaultOperator: 'is',
         operators: [{ value: 'is', label: '≥' }],
@@ -284,7 +213,7 @@ export function TariffsFiltersToolbar({
       },
       {
         key: 'minDiskGb',
-        label: 'Disk ≥',
+        label: 'Диск, ГБ',
         type: 'custom' as const,
         defaultOperator: 'is',
         operators: [{ value: 'is', label: '≥' }],
@@ -293,7 +222,7 @@ export function TariffsFiltersToolbar({
       },
       {
         key: 'minPrice',
-        label: 'Цена ≥',
+        label: 'Мин. цена',
         type: 'custom' as const,
         defaultOperator: 'is',
         operators: [{ value: 'is', label: '≥' }],
@@ -302,7 +231,7 @@ export function TariffsFiltersToolbar({
       },
       {
         key: 'maxPrice',
-        label: 'Цена ≤',
+        label: 'Макс. цена',
         type: 'custom' as const,
         defaultOperator: 'is',
         operators: [{ value: 'is', label: '≤' }],
@@ -313,207 +242,59 @@ export function TariffsFiltersToolbar({
   }, [providers, providerAccounts, tariffs, countryOptions, locationOptions, diskTypeOptions, currencyOptions])
 
   const handleFiltersChange = (next: Filter[]) => {
-    onChange(filtersToState(next, filters))
+    const state = filtersToState(next, filters)
+    setDraft({ state, items: next })
+    onChange(state)
   }
 
-  const chips = useMemo((): FilterChip[] => {
-    const out: FilterChip[] = []
-    const providerById = new Map(providers.map((p) => [p.id, p.name]))
-    const accountById = new Map(providerAccounts.map((a) => [a.id, a.name]))
-
-    if (filters.search) {
-      out.push({
-        id: 'search',
-        label: `Поиск: ${filters.search}`,
-        onRemove: () => onChange({ ...filters, search: '' }),
-      })
-    }
-    if (filters.providerId.length) {
-      const names = filters.providerId.map((id) => providerById.get(id) ?? id).join(', ')
-      out.push({
-        id: 'providerId',
-        label: `Хостер: ${names}`,
-        onRemove: () => onChange({ ...filters, providerId: [] }),
-      })
-    }
-    if (filters.providerAccountId.length) {
-      const names = filters.providerAccountId.map((id) => accountById.get(id) ?? id).join(', ')
-      out.push({
-        id: 'providerAccountId',
-        label: `Аккаунт: ${names}`,
-        onRemove: () => onChange({ ...filters, providerAccountId: [] }),
-      })
-    }
-    if (filters.country.length) {
-      out.push({
-        id: 'country',
-        label: `Страна: ${filters.country.join(', ')}`,
-        onRemove: () => onChange({ ...filters, country: [] }),
-      })
-    }
-    if (filters.location.length) {
-      out.push({
-        id: 'location',
-        label: `Локация: ${filters.location.join(', ')}`,
-        onRemove: () => onChange({ ...filters, location: [] }),
-      })
-    }
-    if (filters.datacenter) {
-      out.push({
-        id: 'datacenter',
-        label: `ДЦ: ${filters.datacenter}`,
-        onRemove: () => onChange({ ...filters, datacenter: '' }),
-      })
-    }
-    if (filters.diskType.length) {
-      out.push({
-        id: 'diskType',
-        label: `Диск: ${filters.diskType.join(', ')}`,
-        onRemove: () => onChange({ ...filters, diskType: [] }),
-      })
-    }
-    if (filters.currency.length) {
-      out.push({
-        id: 'currency',
-        label: `Валюта: ${filters.currency.join(', ')}`,
-        onRemove: () => onChange({ ...filters, currency: [] }),
-      })
-    }
-    if (filters.minVcpu != null) {
-      out.push({
-        id: 'minVcpu',
-        label: `vCPU ≥ ${filters.minVcpu}`,
-        onRemove: () => onChange({ ...filters, minVcpu: null }),
-      })
-    }
-    if (filters.minRamGb != null) {
-      out.push({
-        id: 'minRamGb',
-        label: `RAM ≥ ${filters.minRamGb} GB`,
-        onRemove: () => onChange({ ...filters, minRamGb: null }),
-      })
-    }
-    if (filters.minDiskGb != null) {
-      out.push({
-        id: 'minDiskGb',
-        label: `Disk ≥ ${filters.minDiskGb} GB`,
-        onRemove: () => onChange({ ...filters, minDiskGb: null }),
-      })
-    }
-    if (filters.minPrice != null) {
-      out.push({
-        id: 'minPrice',
-        label: `Цена ≥ ${filters.minPrice}`,
-        onRemove: () => onChange({ ...filters, minPrice: null }),
-      })
-    }
-    if (filters.maxPrice != null) {
-      out.push({
-        id: 'maxPrice',
-        label: `Цена ≤ ${filters.maxPrice}`,
-        onRemove: () => onChange({ ...filters, maxPrice: null }),
-      })
-    }
-    if (filters.hideZeroPrice) {
-      out.push({
-        id: 'hideZeroPrice',
-        label: 'Скрыть нулевые цены',
-        onRemove: () => onChange({ ...filters, hideZeroPrice: false }),
-      })
-    }
-    if (filters.tableCompact) {
-      out.push({
-        id: 'tableCompact',
-        label: 'Компактная таблица',
-        onRemove: () => onChange({ ...filters, tableCompact: false }),
-      })
-    }
-    return out
-  }, [filters, onChange, providers, providerAccounts])
-
-  const hasActive = hasActiveTariffFilters(filters)
+  const supportedFields = fields.map(field => {
+    if (field.type === 'multiselect') return { ...field, operators: [{ value: 'is_any_of', label: 'любое из' }] }
+    if (field.key === 'datacenter') return { ...field, operators: [{ value: 'contains', label: 'содержит' }] }
+    return field
+  })
 
   return (
     <ListFiltersBar
+      tabs={
+        <CountedLineTabs className="table-status" listClassName="list-status-tabs"
+          value={filters.hideZeroPrice ? 'priced' : 'all'}
+          onValueChange={key => onChange({ ...filters, hideZeroPrice: key === 'priced' })}
+          tabs={[
+            { id: 'all', label: 'Все', count: candidates.length },
+            { id: 'priced', label: 'С ценой', count: candidates.filter(t => (t.monthlyRate ?? 0) > 0).length },
+          ]}
+        />
+      }
       search={{
-        value: filters.search,
-        onChange: (search) => onChange({ ...filters, search }),
-        placeholder: 'Поиск: название, ID, дата-центр, локация',
         name: 'tariffs-search',
+        value: filters.search,
+        onChange: search => onChange({ ...filters, search }),
+        placeholder: 'Название, ID, дата-центр или локация…',
       }}
       controls={
         <>
           <Filters
+            className="contents"
             filters={reuiFilters as unknown as Filter[]}
-            fields={fields as unknown as FilterFieldConfig[]}
+            fields={supportedFields as unknown as FilterFieldConfig[]}
             onChange={handleFiltersChange}
-            i18n={RU_I18N}
+            i18n={RU_FILTER_I18N}
             size="sm"
             allowMultiple={false}
-            trigger={
-              <Button variant="outline" size="sm">
-                <PlusIcon data-icon="inline-start" />
-                Фильтр
-              </Button>
-            }
+            trigger={<FilterButton />}
           />
 
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button variant="ghost" size="sm">
-                  <SlidersHorizontalIcon data-icon="inline-start" />
-                  Вид
-                </Button>
-              }
-            />
-            <PopoverContent align="end" className="w-64 p-3">
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-2">
-                  <Label className="text-xs text-muted-foreground">Отображение</Label>
-                  <label className="flex items-center gap-2">
-                    <Checkbox
-                      checked={filters.tableCompact}
-                      onCheckedChange={(v) => onChange({ ...filters, tableCompact: Boolean(v) })}
-                    />
-                    <span className="text-sm">Компактная таблица</span>
-                  </label>
-                </div>
-
-                {columnVisibilityOptions && columnVisibilityOptions.length > 0 && onColumnVisibilityChange ? (
-                  <>
-                    <Separator />
-                    <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
-                      <Label className="text-xs text-muted-foreground">Колонки</Label>
-                      {columnVisibilityOptions.map((col) => (
-                        <label key={col.id} className="flex items-center gap-2">
-                          <Checkbox
-                            checked={columnVisibility?.[col.id] !== false}
-                            onCheckedChange={(v) => onColumnVisibilityChange(col.id, Boolean(v))}
-                          />
-                          <span className="text-sm">{col.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            </PopoverContent>
-          </Popover>
+          <InventoryView compact={filters.tableCompact}
+            onCompact={tableCompact => onChange({ ...filters, tableCompact })}
+            options={columnVisibilityOptions ?? []} visibility={columnVisibility ?? {}}
+            onVisibility={(id, value) => onColumnVisibilityChange?.(id, value)}
+          />
         </>
       }
-      toggles={
-        <FilterToggleChip
-          label="Скрыть нулевые цены"
-          active={filters.hideZeroPrice}
-          onClick={() => onChange({ ...filters, hideZeroPrice: !filters.hideZeroPrice })}
-        />
-      }
-      chips={chips}
       shown={shownCount}
       total={totalCount}
-      showReset={hasActive}
-      onReset={() => onChange(buildDefaultTariffFilters())}
+      showReset={hasActiveTariffFilters({ ...filters, search: '', tableCompact: false, hideZeroPrice: true })}
+      onReset={() => onChange({ ...buildDefaultTariffFilters(), tableCompact: filters.tableCompact })}
     />
   )
 }

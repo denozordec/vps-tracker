@@ -1,15 +1,16 @@
 import { transactionAmounts } from '@/lib/chart-analytics'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   ServerIcon,
   AlertTriangleIcon,
   WalletIcon,
   TrendingUpIcon,
   HashIcon,
-  ExternalLinkIcon,
   GlobeIcon,
+  CircleDotIcon,
+  UserRoundIcon,
   FolderKanbanIcon,
   CoinsIcon,
   ClockIcon,
@@ -18,32 +19,36 @@ import {
   ChartColumnBigIcon,
   ChartBarIcon,
   PlugIcon,
+  ChevronRightIcon,
+  CalendarClockIcon,
 } from 'lucide-react'
 
 import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { dashboardTotals } from '@cfdm/shared/utils/billing'
 import { OpsDashboard, QuickActionGrid, type KpiStatCard, type QuickActionItem } from '@/components/reui-kit'
 import { QueryState } from '@/components/query-state'
+import { SectionHeading } from '@/components/section-heading'
+import { ServiceStatus } from '@/components/domain/vps-inventory'
+import { vpsHealth } from '@/lib/vps-details'
+import { summarizeHealth } from '@/lib/vps-inventory'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack } from '@/components/data-grid-cells'
 import { KpiStatGridSkeleton, TableSkeleton } from '@/components/skeletons'
 import { Button } from '@cfdm/ui/components/button'
-import { Badge } from '@/components/reui/badge'
-import { TabsContent } from '@cfdm/ui/components/tabs'
+import { cn } from '@cfdm/ui/lib/utils'
+import { TruncatedText } from '@/components/truncated-text'
 import { CountedLineTabs } from '@/components/counted-line-tabs'
 import { StatusBadge } from '@/components/status-badge'
 
-import { computeInventoryHealth, expiryStats } from '@/lib/inventory-health'
+import { computeInventoryHealth, expiryStats, STALE_SYNC_HOURS, type InventoryIssue } from '@/lib/inventory-health'
 import { buildAtRiskAccounts, type AtRiskAccount } from '@/lib/account-health'
-import { formatInProviderCurrency, vpsStatusLabel, convertVpsMonthlyBurnToBase, formatCurrency, vpsTariffMonthlyBurn, effectiveVpsTariffCurrency } from '@/lib/format'
+import { formatInProviderCurrency, convertVpsMonthlyBurnToBase, formatCurrency, vpsTariffMonthlyBurn, effectiveVpsTariffCurrency } from '@/lib/format'
 import { exportActiveVpsCsv } from '@/lib/export-csv'
 import {
   ChartsGrid,
   DashboardPaymentsChart,
   DashboardExpensesChart,
 } from '@/components/domain/charts'
-import { DashboardInventoryAlert } from '@/components/domain/dashboard-inventory-alert'
 
 import type { Vps } from '@/types/entities'
 
@@ -51,7 +56,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
   {
     id: 'vps',
     title: 'VPS',
-    description: 'Список серверов, оплата и здоровье.',
+    description: 'Серверы и сроки оплаты',
     to: '/vps',
     icon: <ServerIcon aria-hidden />,
     iconClassName: 'text-primary',
@@ -59,7 +64,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
   {
     id: 'accounts',
     title: 'Аккаунты',
-    description: 'Аккаунты хостеров и баланс API.',
+    description: 'Балансы у хостеров',
     to: '/accounts',
     icon: <WalletIcon aria-hidden />,
     iconClassName: 'text-success',
@@ -67,7 +72,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
   {
     id: 'payments',
     title: 'Платежи',
-    description: 'Пополнения и оплаты VPS.',
+    description: 'Пополнения и списания',
     to: '/payments',
     icon: <CreditCardIcon aria-hidden />,
     iconClassName: 'text-info',
@@ -75,7 +80,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
   {
     id: 'reports',
     title: 'Отчёты',
-    description: 'Сводки по расходам и балансам.',
+    description: 'Расходы по месяцам',
     to: '/reports',
     icon: <ChartColumnBigIcon aria-hidden />,
     iconClassName: 'text-warning',
@@ -83,7 +88,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
   {
     id: 'resources',
     title: 'Ресурсы',
-    description: 'CPU, RAM и диск по инвентарю.',
+    description: 'vCPU, память и диски',
     to: '/resources',
     icon: <ChartBarIcon aria-hidden />,
     iconClassName: 'text-focus',
@@ -91,7 +96,7 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
   {
     id: 'integrations',
     title: 'Интеграции',
-    description: 'App switcher и внешние связки.',
+    description: 'Подключённые сервисы',
     to: '/settings/integrations',
     icon: <PlugIcon aria-hidden />,
     iconClassName: 'text-muted-foreground',
@@ -104,11 +109,39 @@ export const Route = createFileRoute('/_auth/dashboard')({
   component: DashboardPage,
 })
 
-type InventoryIssue = { key: string; title: string; count: number; to: string; hint?: string }
+const ISSUE_HINTS: Record<string, string> = {
+  'no-rate': 'Укажите тариф и валюту VPS',
+  'paid-overdue': 'Проверьте дату оплаты VPS',
+  'expiring-soon': 'Проверьте срок продления',
+  'stale-sync': 'Проверьте журнал синхронизации',
+  'low-balance': 'Баланс ниже заданного порога',
+  'balance-mismatch': 'Сверьте баланс со списаниями',
+}
+
+const ISSUE_TITLES: Record<string, string> = {
+  'stale-sync': `Нет успешной синхронизации более ${STALE_SYNC_HOURS} ч`,
+  'balance-mismatch': 'Баланс API расходится с журналом',
+}
+
+const issueTitle = (row: InventoryIssue) => ISSUE_TITLES[row.key] ?? row.title
+const issueTarget = (row: InventoryIssue) => row.to.startsWith('/vps') ? 'VPS' : 'Аккаунты'
+const urgentIssue = (row: InventoryIssue) => row.key === 'paid-overdue' || row.key === 'low-balance'
+const issueLevel = (row: InventoryIssue) => urgentIssue(row) ? 'Критично' : 'Предупреждение'
+const riskReason = (row: AtRiskAccount) => row.severity === 'destructive' ? row.reason : 'Давно не обновлялся'
+const monitoringLabels = { up: 'Доступен', down: 'Недоступен', unknown: 'Нет данных', disabled: 'Без проверки' }
+const monitoringLabel = (v: Vps) => monitoringLabels[vpsHealth(v)]
+
+const plurals = new Intl.PluralRules('ru')
+function accountUnit(count: number) {
+  switch (plurals.select(count)) {
+    case 'one': return 'аккаунт'
+    case 'few': return 'аккаунта'
+    default: return 'аккаунтов'
+  }
+}
 
 function DashboardPage() {
   const navigate = useNavigate()
-  const tabsRef = useRef<HTMLDivElement>(null)
   const [activeTab, setActiveTab] = useState('issues')
   const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
@@ -135,45 +168,78 @@ function DashboardPage() {
       onRetry={() => refetch()}
       skeleton={
         <div className="flex flex-col gap-4">
-          <KpiStatGridSkeleton count={6} />
           <TableSkeleton />
+          <KpiStatGridSkeleton count={4} />
         </div>
       }
     >
       {(snap) => {
           const activeVps = snap.vps.filter((v) => v.status === 'active')
+          const availability = summarizeHealth(activeVps)
+          const recentVps = activeVps.slice(0, 8)
           const { issues, minRunwayDays: runwayDays, expiringWithin7Days: expiringCount } = health!
           const { monthlyBurnEstimate, totalBalanceApi, pricedVpsCount, balanceAccountCount, baseCurrency: baseCur } = totals!
           const atRisk = buildAtRiskAccounts(snap.providerAccounts, snap.providers, snap.syncLog ?? [])
+          const accountHosters = new Map(snap.providerAccounts.map(a => [a.id, providerById.get(a.providerId)?.name]))
 
           const issueColumns: DataGridColumn<InventoryIssue>[] = [
             {
               key: 'title',
               header: 'Проблема',
               icon: AlertTriangleIcon,
+              size: 336,
+              sortValue: issueTitle,
               cell: (row) => (
-                <div className="flex items-center gap-2">
-                  <AlertTriangleIcon className="size-4 text-destructive" />
-                  {dataGridCellStack(row.title, row.hint)}
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={cn(
+                      'size-2 shrink-0 rounded-full',
+                      urgentIssue(row) ? 'bg-destructive' : 'bg-warning',
+                    )}
+                    role="img"
+                    aria-label={issueLevel(row)}
+                  />
+                  <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                    <TruncatedText className="font-medium">{issueTitle(row)}</TruncatedText>
+                    <TruncatedText className="text-muted-foreground text-xs" tooltip={row.hint}>
+                      {ISSUE_HINTS[row.key] ?? row.hint}
+                    </TruncatedText>
+                  </div>
                 </div>
               ),
             },
             {
               key: 'count',
-              header: 'Кол-во',
+              header: 'Затронуто',
               icon: HashIcon,
-              headerClassName: 'text-right',
-              className: 'text-right',
-              cell: (row) => <span className="tabular-nums font-medium">{row.count}</span>,
+              sortingFn: 'basic',
+              size: 136,
+              headerClassName: 'text-right [&>div]:justify-end',
+              className: 'text-right tabular-nums',
+              cell: (row) => (
+                <span className="inline-flex items-baseline gap-1.5">
+                  <b className="font-semibold">{row.count}</b>
+                  <span className="text-xs text-muted-foreground">{row.to.startsWith('/vps') ? 'VPS' : accountUnit(row.count)}</span>
+                </span>
+              ),
             },
             {
-              key: 'action',
-              header: 'Действие',
-              icon: ExternalLinkIcon,
+              key: 'actions',
+              header: <span className="sr-only">Действие</span>,
+              headerTitle: 'Действие',
               sortable: false,
+              enableHiding: false,
+              size: 48,
+              className: 'text-right text-muted-foreground',
               cell: (row) => (
-                <Button variant="ghost" size="sm" onClick={() => navigate({ to: row.to })}>
-                  Открыть
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  nativeButton={false}
+                  render={<Link to={row.to.split('?')[0]} search={{ health: row.key }} />}
+                  aria-label={`Открыть «${issueTitle(row)}»`}
+                >
+                  <ChevronRightIcon aria-hidden />
                 </Button>
               ),
             },
@@ -182,10 +248,27 @@ function DashboardPage() {
           const vpsColumns: DataGridColumn<Vps>[] = [
             {
               key: 'ip',
-              header: 'IP / DNS',
+              header: 'Сервер',
               icon: GlobeIcon,
-              sortValue: (v) => v.ip || v.dns || '',
-              cell: (v) => dataGridCellStack(v.ip || v.dns || '—', v.dns && v.ip ? v.dns : undefined),
+              size: 212,
+              sortValue: (v) => v.dns || v.ip || '',
+              cell: v => (
+                <Link
+                  className="flex min-w-0 flex-col gap-0.5 hover:underline"
+                  to="/vps" search={{ edit: v.id }} onClick={event => event.stopPropagation()}
+                  aria-label={`Редактировать VPS ${v.dns || v.ip || v.id}`}
+                >
+                  <TruncatedText className="font-semibold">{v.dns || v.ip || v.id}</TruncatedText>
+                  {v.dns && v.ip && <span className="font-mono text-xs text-muted-foreground">{v.ip}</span>}
+                </Link>
+              ),
+            },
+            {
+              key: 'status',
+              header: 'Статус',
+              icon: CircleDotIcon,
+              sortValue: monitoringLabel,
+              cell: (v) => <ServiceStatus vps={v} showHealth />,
             },
             {
               key: 'project',
@@ -194,15 +277,11 @@ function DashboardPage() {
               cell: (v) => <span className="text-muted-foreground">{v.project || '—'}</span>,
             },
             {
-              key: 'status',
-              header: 'Статус',
-              cell: (v) => <StatusBadge status={v.status} label={vpsStatusLabel(v.status)} />,
-            },
-            {
               key: 'rate',
-              header: 'Ставка/мес',
+              header: 'В месяц',
               icon: CoinsIcon,
-              headerClassName: 'text-right',
+              sortingFn: 'basic',
+              headerClassName: 'text-right [&>div]:justify-end',
               className: 'text-right',
               sortValue: (v) => convertVpsMonthlyBurnToBase(v, providerById.get(v.providerId), snap.settings, ratesData),
               cell: (v) => (
@@ -223,25 +302,46 @@ function DashboardPage() {
             {
               key: 'name',
               header: 'Аккаунт',
-              cell: (row) => <span className="font-medium">{row.name}</span>,
+              icon: UserRoundIcon,
+              size: 220,
+              cell: (row) => (
+                <div className="flex flex-col gap-0.5">
+                  <TruncatedText className="font-medium">{row.name}</TruncatedText>
+                  <TruncatedText className="text-xs text-muted-foreground">{accountHosters.get(row.id)}</TruncatedText>
+                </div>
+              ),
             },
             {
               key: 'reason',
               header: 'Причина',
+              icon: AlertTriangleIcon,
+              sortValue: riskReason,
+              size: 240,
               cell: (row) => (
                 <StatusBadge
                   status={row.severity === 'destructive' ? 'error' : 'stale'}
-                  label={row.reason}
+                  label={riskReason(row)}
+                  size="default"
                 />
               ),
             },
             {
-              key: 'action',
-              header: '',
+              key: 'actions',
+              header: <span className="sr-only">Действие</span>,
+              headerTitle: 'Действие',
+              className: 'text-right text-muted-foreground',
+              size: 48,
+              enableHiding: false,
               sortable: false,
-              cell: () => (
-                <Button variant="ghost" size="sm" onClick={() => navigate({ to: '/accounts' })}>
-                  Открыть
+              cell: (row) => (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  nativeButton={false}
+                  render={<Link to="/accounts" />}
+                  aria-label={`Открыть аккаунты для проверки «${row.name}»`}
+                >
+                  <ChevronRightIcon aria-hidden />
                 </Button>
               ),
             },
@@ -250,11 +350,19 @@ function DashboardPage() {
           const activeCount = activeVps.length
           const totalCount = snap.vps.length
           const issuesCount = issues.length
-
-          const handleGoToIssues = () => {
-            setActiveTab('issues')
-            tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }
+          const tabs = (
+            <CountedLineTabs
+              className="table-status"
+              listClassName="list-status-tabs"
+              tabs={[
+                { id: 'issues', label: 'Проблемы', count: issuesCount },
+                { id: 'recent', label: 'Последние VPS', count: recentVps.length },
+                { id: 'risk', label: 'Аккаунты', count: atRisk.length },
+              ]}
+              value={activeTab}
+              onValueChange={setActiveTab}
+            />
+          )
 
           const runwayLow = runwayDays != null && runwayDays < 14
 
@@ -262,15 +370,11 @@ function DashboardPage() {
             {
               id: 'active-vps',
               label: 'Активные VPS',
-              value: `${activeCount} из ${totalCount}`,
+              value: activeCount,
               icon: <ServerIcon className="size-4" />,
               iconClassName: 'text-primary',
               to: '/vps',
-              footer: (
-                <Badge variant="outline" size="sm" radius="full">
-                  {totalCount} всего
-                </Badge>
-              ),
+              hint: `из ${totalCount}`,
             },
             {
               id: 'burn',
@@ -280,11 +384,7 @@ function DashboardPage() {
               icon: <TrendingUpIcon className="size-4" />,
               iconClassName: 'text-info',
               to: '/reports',
-              footer: (
-                <Badge variant="info-light" size="sm" radius="full">
-                  {pricedVpsCount < activeCount ? `Цена у ${pricedVpsCount} из ${activeCount} VPS` : 'Оценка за 30 дней'}
-                </Badge>
-              ),
+              hint: pricedVpsCount < activeCount ? `Цена у ${pricedVpsCount} из ${activeCount} VPS` : 'Оценка за 30 дней',
             },
             {
               id: 'balance',
@@ -294,167 +394,151 @@ function DashboardPage() {
               icon: <WalletIcon className="size-4" />,
               iconClassName: 'text-success',
               to: '/accounts',
-              footer: (
-                <Badge variant="success-light" size="sm" radius="full">
-                  {balanceAccountCount} из {snap.providerAccounts.length} аккаунтов
-                </Badge>
-              ),
+              hint: `Аккаунтов с данными · ${balanceAccountCount} из ${snap.providerAccounts.length}`,
             },
             {
               id: 'runway',
-              label: 'Запас дней',
-              value: runwayDays != null ? `${runwayDays} дн` : '—',
+              label: 'До ближайшей оплаты',
+              value: runwayDays != null ? `${runwayDays} дн.` : '—',
               icon: <ClockIcon className="size-4" />,
               iconClassName: runwayLow ? 'text-warning' : 'text-muted-foreground',
               variant: runwayLow ? 'warning' : 'default',
               to: '/accounts',
-              footer: runwayLow ? (
-                <Badge variant="warning-light" size="sm" radius="full">
-                  &lt; 14 дн
-                </Badge>
-              ) : (
-                <Badge variant="outline" size="sm" radius="full">
-                  запас
-                </Badge>
-              ),
-            },
-            {
-              id: 'expiring',
-              label: 'Истекает 7 дн',
-              value: expiringCount,
-              icon: <AlertTriangleIcon className="size-4" />,
-              iconClassName: expiringCount > 0 ? 'text-warning' : 'text-muted-foreground',
-              variant: expiringCount > 0 ? 'warning' : 'default',
-              onSelect: () => navigate({ to: '/vps', search: { health: 'expiring-soon' } }),
-              footer: (
-                <Badge
-                  variant={expiringCount > 0 ? 'warning-light' : 'success-light'}
-                  size="sm"
-                  radius="full"
-                >
-                  {expiringCount > 0 ? 'скоро' : 'в норме'}
-                </Badge>
-              ),
-            },
-            {
-              id: 'issues',
-              label: 'Проблемы',
-              value: issuesCount,
-              icon: <HashIcon className="size-4" />,
-              iconClassName: issuesCount > 0 ? 'text-destructive' : 'text-muted-foreground',
-              variant: issuesCount > 0 ? 'destructive' : 'default',
-              onSelect: handleGoToIssues,
-              footer: (
-                <Badge
-                  variant={issuesCount > 0 ? 'destructive-light' : 'success-light'}
-                  size="sm"
-                  radius="full"
-                >
-                  {issuesCount > 0 ? 'требует внимания' : 'в норме'}
-                </Badge>
-              ),
+              hint: runwayDays == null ? 'Нет данных' : runwayLow ? 'Меньше 14 дней' : 'По активным VPS',
             },
           ]
 
           return (
-            <div className="flex flex-col gap-4 md:gap-6">
+            <div className="dashboard flex min-w-0 flex-col gap-4">
               <OpsDashboard
-                banner={
-                  <DashboardInventoryAlert issuesCount={issuesCount} onGoToIssues={handleGoToIssues} />
+                heading={
+                  <SectionHeading
+                    kind="dashboard"
+                    title="Обзор инфраструктуры"
+                    meta={<>
+                      <span data-health="up">Доступны <b>{availability.up}</b></span>
+                      <span data-health="down">Недоступны <b>{availability.down}</b></span>
+                      {availability.disabled > 0 && <span data-health="disabled">Без мониторинга <b>{availability.disabled}</b></span>}
+                      {availability.unknown > 0 && <span data-health="disabled">Нет данных <b>{availability.unknown}</b></span>}
+                    </>}
+                    tools={
+                      <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/vps" search={{ health: 'expiring-soon' }} />}>
+                        <CalendarClockIcon data-icon="inline-start" aria-hidden />
+                        Истекают в течение 7 дней · {expiringCount}
+                      </Button>
+                    }
+                  />
+                }
+                actions={
+                  <Button type="button" variant="outline" size="sm" onClick={() => exportActiveVpsCsv(activeVps)}>
+                    <DownloadIcon data-icon="inline-start" aria-hidden />
+                    Экспорт CSV
+                  </Button>
                 }
                 title="Дашборд"
-                description="Сводка по VPS, балансам и здоровью инвентаря"
+                description="Экспорт активных VPS"
                 kpiCards={kpiCards}
               >
-                <div ref={tabsRef} className="scroll-mt-16">
-                  <CountedLineTabs
-                    tabs={[
-                      { id: 'issues', label: 'Проблемы', count: issues.length || undefined },
-                      { id: 'recent', label: 'Последние VPS' },
-                      { id: 'risk', label: 'Аккаунты', count: atRisk.length || undefined },
-                    ]}
-                    value={activeTab}
-                    onValueChange={setActiveTab}
-                    className="flex w-full flex-col gap-4 md:gap-6"
-                  >
-                    <TabsContent value="issues" className="mt-0 flex flex-col gap-4 md:gap-6">
-                      {snap.settings?.[0]?.showQuickActions !== false ? (
-                        <QuickActionGrid
-                          actions={DASHBOARD_QUICK_ACTIONS}
-                          description="Частые разделы учёта и аналитики"
-                        />
-                      ) : null}
-                      <ChartsGrid>
-                        <DashboardPaymentsChart
-                          payments={snap.payments}
-                          settings={snap.settings}
-                          transactionValue={transactionValue}
-                          className="h-full"
-                        />
-                        <DashboardExpensesChart
-                          transactionValue={transactionValue}
-                          payments={snap.payments}
-                          balanceLedger={snap.balanceLedger ?? []}
-                          vps={snap.vps}
-                          providers={snap.providers}
-                          settings={snap.settings}
-                          ratesData={ratesData}
-                          className="h-full"
-                        />
-                      </ChartsGrid>
-                      <ResourcePage
-                        title="Здоровье инвентаря"
-                        description="Ставка, оплата, синк, баланс аккаунтов"
-                        columns={columnDefFromDataGrid(issueColumns)}
-                        data={issues}
-                        getRowId={(i) => i.key}
-                        emptyTitle="Проблем не найдено"
-                        emptyDescription="Критичных проблем в инвентаре не обнаружено"
-                        pagination={false}
-                      />
-                    </TabsContent>
-                    <TabsContent value="recent" className="mt-0">
-                      <ResourcePage
-                        title="Последние VPS"
-                        description="Активные серверы"
-                        actions={
-                          <Button variant="outline" size="sm" render={<Link to="/vps" />}>
-                            Все VPS
-                          </Button>
-                        }
-                        columns={columnDefFromDataGrid(vpsColumns)}
-                        data={activeVps.slice(0, 8)}
-                        getRowId={(v) => v.id}
-                        pagination={false}
-                        onRowClick={(v) => navigate({ to: '/vps', search: { edit: v.id } })}
-                      />
-                    </TabsContent>
-                    <TabsContent value="risk" className="mt-0">
-                      <ResourcePage
-                        title="Аккаунты под риском"
-                        description="Низкий баланс или устаревший синк BILLmanager"
-                        columns={columnDefFromDataGrid(riskColumns)}
-                        data={atRisk}
-                        getRowId={(r) => r.id}
-                        emptyTitle="Рисков нет"
-                        emptyDescription="Балансы и синхронизация в норме"
-                        pagination={false}
-                      />
-                    </TabsContent>
-                  </CountedLineTabs>
-                </div>
+                <span className="sr-only">
+                  {activeTab === 'issues'
+                    ? (issuesCount ? 'Требует внимания' : 'Проверка инфраструктуры') + ' — ставка, оплата, синхронизация и баланс аккаунтов'
+                    : activeTab === 'recent' ? 'Активные серверы' : 'Низкий баланс или устаревшие данные синхронизации'}
+                </span>
+                {activeTab === 'issues' ? (
+                  <ResourcePage
+                    key={activeTab}
+                    className="dashboard-issues"
+                    columns={columnDefFromDataGrid(issueColumns)}
+                    data={issues}
+                    getRowId={row => row.key}
+                    emptyTitle="Проблем не найдено"
+                    emptyDescription="Критичных проблем в инвентаре не обнаружено"
+                    inventory={{
+                      tabs,
+                      placeholder: 'Поиск по проблемам',
+                      search: row => [issueTitle(row), ISSUE_HINTS[row.key], row.hint, issueTarget(row), issueLevel(row), row.count],
+                      facets: [
+                        { label: 'Объект', value: issueTarget },
+                        { label: 'Уровень', value: issueLevel },
+                      ],
+                    }}
+                  />
+                ) : activeTab === 'recent' ? (
+                  <ResourcePage
+                    key={activeTab}
+                    className="dashboard-recent"
+                    columns={columnDefFromDataGrid(vpsColumns)}
+                    data={recentVps}
+                    getRowId={v => v.id}
+                    emptyTitle="Нет активных VPS"
+                    onRowClick={v => navigate({ to: '/vps', search: { edit: v.id } })}
+                    inventory={{
+                      tabs,
+                      placeholder: 'Сервер, IP или проект',
+                      search: v => [v.dns, v.ip, v.project, providerById.get(v.providerId)?.name, monitoringLabel(v), v.city, v.country],
+                      facets: [
+                        { label: 'Проект', value: v => v.project || 'Без проекта' },
+                        { label: 'Хостер', value: v => providerById.get(v.providerId)?.name || 'Не указан' },
+                        { label: 'Мониторинг', value: monitoringLabel },
+                      ],
+                      controls: (
+                        <Button variant="outline" size="sm" nativeButton={false} render={<Link to="/vps" />}>
+                          Все VPS
+                        </Button>
+                      ),
+                    }}
+                  />
+                ) : (
+                  <ResourcePage
+                    key={activeTab}
+                    className="dashboard-risk"
+                    columns={columnDefFromDataGrid(riskColumns)}
+                    data={atRisk}
+                    getRowId={row => row.id}
+                    emptyTitle="Рисков нет"
+                    emptyDescription="Балансы и синхронизация в норме"
+                    inventory={{
+                      tabs,
+                      placeholder: 'Аккаунт или хостер',
+                      search: row => [row.name, accountHosters.get(row.id), riskReason(row), row.reason],
+                      facets: [
+                        { label: 'Причина', value: riskReason },
+                        { label: 'Хостер', value: row => accountHosters.get(row.id) || 'Не указан' },
+                      ],
+                    }}
+                  />
+                )}
               </OpsDashboard>
 
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => exportActiveVpsCsv(activeVps)}
-                >
-                  <DownloadIcon data-icon="inline-start" />
-                  Экспорт CSV
-                </Button>
-              </div>
+              {activeTab === 'issues' && (
+                <>
+                  <ChartsGrid>
+                    <DashboardPaymentsChart
+                      payments={snap.payments}
+                      settings={snap.settings}
+                      transactionValue={transactionValue}
+                      className="h-full"
+                    />
+                    <DashboardExpensesChart
+                      transactionValue={transactionValue}
+                      payments={snap.payments}
+                      balanceLedger={snap.balanceLedger ?? []}
+                      vps={snap.vps}
+                      providers={snap.providers}
+                      settings={snap.settings}
+                      ratesData={ratesData}
+                      className="h-full"
+                    />
+                  </ChartsGrid>
+                  {settings?.showQuickActions !== false && (
+                    <QuickActionGrid
+                      className="dashboard-quick-actions"
+                      actions={DASHBOARD_QUICK_ACTIONS}
+                      title="Быстрые переходы"
+                    />
+                  )}
+                </>
+              )}
             </div>
           )
         }}

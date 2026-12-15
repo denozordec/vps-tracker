@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Edge, Node, Viewport } from '@xyflow/react'
@@ -25,7 +25,10 @@ import {
   AlertDialogTitle,
 } from '@cfdm/ui/components/alert-dialog'
 import { EmptyState } from '@/components/empty-state'
-import { TopologyCanvas } from '@/components/reui-kit/topology-canvas'
+import { PageHeader } from '@/components/page-header'
+import { SectionHeading } from '@/components/section-heading'
+import { Frame, FramePanel } from '@/components/reui/frame'
+import { Tabs, TabsList, TabsTrigger } from '@cfdm/ui/components/tabs'
 import { TopologyEditor } from '@/components/topology/topology-editor'
 import type { TopologyNodeData, TopologyNodeType } from '@/components/topology/types'
 import { api, ApiError } from '@/lib/api-client'
@@ -37,7 +40,6 @@ import {
 } from '@/queries/topology'
 import { snapshotQueryOptions } from '@/queries/snapshot'
 import type { TopologyDocument } from '@cfdm/shared/contracts/topology'
-import { cn } from '@cfdm/ui/lib/utils'
 
 export const Route = createFileRoute('/_auth/topology')({
   component: TopologyPage,
@@ -141,43 +143,6 @@ function TopologyPage() {
     [detailQuery.data, updateMutation],
   )
 
-  const tabs = useMemo(() => {
-    const items = listQuery.data ?? []
-    return (
-      <div className="flex flex-wrap items-center gap-1">
-        {items.map((d) => (
-          <button
-            key={d.id}
-            type="button"
-            onClick={() => setActiveId(d.id)}
-            className={cn(
-              'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-sm transition-colors',
-              d.id === activeId
-                ? 'bg-muted font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-            )}
-          >
-            {d.name}
-            {d.locked ? <LockIcon className="size-3 opacity-70" /> : null}
-          </button>
-        ))}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Новая схема"
-          disabled={createMutation.isPending}
-          onClick={() => {
-            const n = (listQuery.data?.length ?? 0) + 1
-            createMutation.mutate(n === 1 ? 'Мастер' : `Схема ${n}`)
-          }}
-        >
-          <PlusIcon />
-        </Button>
-      </div>
-    )
-  }, [listQuery.data, activeId, createMutation])
-
   if (listQuery.isLoading) {
     return (
       <div className="flex flex-col gap-3">
@@ -235,59 +200,82 @@ function TopologyPage() {
   const initialViewport = diagram?.document.viewport as Viewport | undefined
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <TopologyCanvas
-        description="Размещайте VPS, рисуйте связи и группируйте узлы. Изменения сохраняются автоматически."
-        tabs={tabs}
-        headerActions={
-          diagram ? (
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setRenameValue(diagram.name)
-                  setRenameOpen(true)
-                }}
-              >
-                <PencilIcon data-icon="inline-start" />
-                Переименовать
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setDeleteOpen(true)}
-              >
-                <Trash2Icon data-icon="inline-start" />
-                Удалить
-              </Button>
-            </div>
-          ) : null
+    <div className="topology-page flex min-h-0 flex-1 flex-col gap-3">
+      <PageHeader
+        title="Схема инфраструктуры"
+        actions={
+          <Button
+            disabled={createMutation.isPending}
+            onClick={() => createMutation.mutate(`Схема ${diagrams.length + 1}`)}
+          >
+            <PlusIcon /> Новая схема
+          </Button>
         }
-      >
-        {detailQuery.isLoading || !diagram || !activeId ? (
-          <Skeleton className="h-full min-h-[480px] w-full rounded-none" />
-        ) : (
-          <TopologyEditor
-            key={diagram.id}
-            diagramId={diagram.id}
-            initialNodes={initialNodes}
-            initialEdges={initialEdges}
-            initialViewport={initialViewport}
-            locked={diagram.locked}
-            onDocumentChange={handleDocumentChange}
-            onLockedChange={(locked) =>
-              updateMutation.mutate({
-                id: diagram.id,
-                locked,
-                expectedUpdatedAt: updatedAtRef.current,
-              })
-            }
-          />
+      />
+      <SectionHeading
+        compact
+        kind="topology"
+        title="Схема инфраструктуры"
+        meta={diagram && (
+          <>
+            <span>VPS <b>{initialNodes.filter(node => node.type === 'vps').length}</b></span>
+            <span>Связи <b>{initialEdges.length}</b></span>
+            <span>{diagram.locked ? 'Только просмотр' : 'Автосохранение в этой вкладке'}</span>
+          </>
         )}
-      </TopologyCanvas>
+        tools={diagram && (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRenameValue(diagram.name)
+                setRenameOpen(true)
+              }}
+            >
+              <PencilIcon /> Переименовать
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeleteOpen(true)}>
+              <Trash2Icon /> Удалить
+            </Button>
+          </div>
+        )}
+      />
+      <Tabs value={activeId} onValueChange={next => { if (typeof next === 'string') setActiveId(next) }}>
+        <TabsList variant="line" aria-label="Схемы">
+          {diagrams.map(d => (
+            <TabsTrigger key={d.id} value={d.id} title={d.name}>
+              {d.locked && <LockIcon aria-label="Только просмотр" />}
+              <span className="max-w-56 truncate">{d.name}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <Frame dense spacing="sm" className="min-h-[480px] flex-1">
+        <FramePanel className="relative min-h-[480px] flex-1 overflow-hidden p-0!">
+          {detailQuery.isLoading || !diagram || !activeId ? (
+            <Skeleton className="h-full min-h-[480px] w-full rounded-none" />
+          ) : (
+            <TopologyEditor
+              key={diagram.id}
+              diagramId={diagram.id}
+              initialNodes={initialNodes}
+              initialEdges={initialEdges}
+              initialViewport={initialViewport}
+              locked={diagram.locked}
+              onDocumentChange={handleDocumentChange}
+              onLockedChange={(locked) =>
+                updateMutation.mutate({
+                  id: diagram.id,
+                  locked,
+                  expectedUpdatedAt: updatedAtRef.current,
+                })
+              }
+            />
+          )}
+        </FramePanel>
+      </Frame>
 
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
         <DialogContent>
@@ -295,6 +283,7 @@ function TopologyPage() {
             <DialogTitle>Переименовать схему</DialogTitle>
           </DialogHeader>
           <Input
+            aria-label="Название схемы"
             value={renameValue}
             onChange={(e) => setRenameValue(e.target.value)}
             maxLength={120}
@@ -329,7 +318,7 @@ function TopologyPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Удалить схему?</AlertDialogTitle>
             <AlertDialogDescription>
-              Схема и расположение узлов будут удалены безвозвратно.
+              Схема «{diagram?.name}» и её связи будут удалены. Серверы останутся в инвентаре.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

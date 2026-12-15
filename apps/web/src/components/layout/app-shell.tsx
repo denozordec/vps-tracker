@@ -16,16 +16,13 @@ import {
   Network,
   ShieldAlert,
   Globe,
-  ChevronDownIcon,
+  ChevronDownIcon, SearchIcon,
 } from 'lucide-react'
 
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -40,19 +37,11 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@cfdm/ui/components/collapsible'
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@cfdm/ui/components/breadcrumb'
 import { TooltipProvider } from '@cfdm/ui/components/tooltip'
 
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, useEffect, type CSSProperties, type ReactNode } from 'react'
 
 import { SystemMonitorPopover } from '@/components/layout/system-monitor-popover'
 import { SpaceSwitcher } from '@/components/layout/space-switcher'
@@ -65,6 +54,7 @@ import {
   permissionForPath,
 } from '@/lib/auth'
 import { SpaceProvider, useSpaceId } from '@/lib/space'
+import { PageActions } from '@/components/page-header'
 import { PageCrumbContext } from '@/lib/page-crumb'
 import { SKIP_TO_CONTENT_CLASS } from '@/lib/ui-surface'
 import { cn } from '@cfdm/ui/lib/utils'
@@ -79,6 +69,7 @@ interface NavItem {
 
 interface NavGroup {
   label: string
+  heading?: string
   items: NavItem[]
 }
 
@@ -88,16 +79,27 @@ const NAV_GROUPS: NavGroup[] = [
     items: [{ to: '/dashboard', label: 'Дашборд', icon: LayoutDashboard }],
   },
   {
-    label: 'Инфраструктура',
+    label: 'Серверы',
     items: [
       { to: '/vps', label: 'VPS', icon: Server },
+      { to: '/projects', label: 'Проекты', icon: FolderKanbanIcon },
+      { to: '/topology', label: 'Схема', icon: Network },
+    ],
+  },
+  {
+    label: 'Наблюдение',
+    items: [
       { to: '/blocking', label: 'Статус блокировок', icon: ShieldAlert },
       { to: '/geo', label: 'GeoIP', icon: Globe },
-      { to: '/topology', label: 'Схема', icon: Network },
-      { to: '/tariffs', label: 'Активные тарифы', icon: ServerCog },
+    ],
+  },
+  {
+    heading: 'Учёт',
+    label: 'Провайдеры',
+    items: [
       { to: '/providers', label: 'Хостеры', icon: Building2 },
       { to: '/accounts', label: 'Аккаунты хостеров', icon: Wallet },
-      { to: '/projects', label: 'Проекты', icon: FolderKanbanIcon },
+      { to: '/tariffs', label: 'Активные тарифы', icon: ServerCog },
     ],
   },
   {
@@ -116,38 +118,23 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    heading: 'Управление',
+    label: 'Журналы',
+    items: [
+      { to: '/sync-journal', label: 'Синхронизация', icon: HistoryIcon },
+      { to: '/audit', label: 'Журнал изменений', icon: HistoryIcon },
+    ],
+  },
+  {
     label: 'Система',
     items: [
-      { to: '/spaces', label: 'Пространство', icon: UsersIcon },
-      { to: '/sync-journal', label: 'Журнал синка', icon: HistoryIcon },
-      { to: '/audit', label: 'Журнал изменений', icon: HistoryIcon },
       { to: '/settings', label: 'Настройки', icon: Settings },
+      { to: '/spaces', label: 'Пространство', icon: UsersIcon },
     ],
   },
 ]
 
 const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items)
-
-const ROUTE_LABELS: Record<string, string> = Object.fromEntries(
-  ALL_NAV_ITEMS.map((i) => [i.to, i.label]),
-)
-
-const PARENT_ROUTE: Record<string, string> = {
-  '/vps': '/dashboard',
-  '/topology': '/dashboard',
-  '/tariffs': '/dashboard',
-  '/providers': '/dashboard',
-  '/accounts': '/dashboard',
-  '/projects': '/dashboard',
-  '/payments': '/dashboard',
-  '/balance': '/dashboard',
-  '/reports': '/dashboard',
-  '/resources': '/dashboard',
-  '/renewals': '/dashboard',
-  '/sync-journal': '/settings',
-  '/audit': '/settings',
-  '/spaces': '/settings',
-}
 
 /** Shared ops chrome — etalon EvoBGP. @see docs/ui-design-contract.md */
 export function AppShell({ children }: { children: ReactNode }) {
@@ -165,8 +152,15 @@ function SpaceShell({ children }: { children: ReactNode }) {
   const [pageCrumb, setPageCrumb] = useState<string | null>(null)
   // Detail routes (design: «VPS / 203.0.113.21»): section links back, page shows the record title.
   const isDetail = pageCrumb != null && pathname !== activeItem.to
-  const parentTo = isDetail ? activeItem.to : PARENT_ROUTE[activeItem.to]
-  const parentLabel = parentTo ? ROUTE_LABELS[parentTo] : null
+  const section = NAV_GROUPS.find(g => g.items.includes(activeItem))?.label
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
+  const [expanded, setExpanded] = useState(() => window.innerWidth >= 1100)
+  useEffect(() => {
+    const wide = matchMedia('(min-width:1100px)')
+    const update = () => setExpanded(wide.matches)
+    wide.addEventListener('change', update)
+    return () => wide.removeEventListener('change', update)
+  }, [])
 
   const { data: stats } = useQuery(dashboardStatsQueryOptions(spaceId))
 
@@ -198,21 +192,24 @@ function SpaceShell({ children }: { children: ReactNode }) {
   })).filter((g) => g.items.length > 0)
 
   return (
-    <TooltipProvider delay={0}>
-      <SidebarProvider
+    <TooltipProvider delay={0} closeDelay={0}>
+      <SidebarProvider open={expanded} onOpenChange={setExpanded}
         style={
           {
-            '--sidebar-width': '240px',
+            '--sidebar-width': '240px', '--sidebar-width-icon': '60px',
           } as CSSProperties
         }
       >
-        <a href="#main-content" className={SKIP_TO_CONTENT_CLASS}>
+        <a href="#main-content" className={SKIP_TO_CONTENT_CLASS} onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('main-content')?.focus()
+        }}>
           К содержимому
         </a>
         <Sidebar collapsible="icon">
           <SidebarHeader>
             <AppSwitcher />
-            <SpaceSwitcher />
+            <SearchButton onSearch={() => setSearchOpen(true)} />
           </SidebarHeader>
           <SidebarContent>
             {navGroups.map((group) => (
@@ -223,35 +220,25 @@ function SpaceShell({ children }: { children: ReactNode }) {
             <NavUser />
           </SidebarFooter>
         </Sidebar>
-        <SidebarInset id="main-content">
-          <header className="bg-background sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b px-4 md:px-6">
-            <SidebarTrigger className="-ml-1" />
-            <Breadcrumb>
-              <BreadcrumbList>
-                {parentLabel && parentTo ? (
-                  <>
-                    <BreadcrumbItem className="hidden md:block">
-                      <BreadcrumbLink render={<Link to={parentTo} />}>
-                        {parentLabel}
-                      </BreadcrumbLink>
-                    </BreadcrumbItem>
-                    <BreadcrumbSeparator className="hidden md:block" />
-                  </>
-                ) : null}
-                <BreadcrumbItem>
-                  <BreadcrumbPage>
-                    {isDetail ? pageCrumb : (ROUTE_LABELS[activeItem.to] ?? '')}
-                  </BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
-            <div className="ml-auto flex items-center gap-2">
-              <SystemMonitorPopover />
-            </div>
+        <SidebarInset id="main-content" tabIndex={-1}>
+          <header className="console-top">
+            <SidebarTrigger />
+            <nav aria-label="Хлебные крошки" className="console-crumbs">
+              {activeItem.to !== '/dashboard' && <>
+                <Link to="/dashboard">Главная</Link><span>/</span>
+                <span className="console-parent">{section}</span><span>/</span>
+              </>}
+              {isDetail && <><Link className="console-parent" to={activeItem.to}>{activeItem.label}</Link><span>/</span></>}
+              <h1>{isDetail ? pageCrumb : activeItem.label}</h1>
+            </nav>
+            <div className="console-actions" ref={setActions} />
+            <div className="console-tools"><SpaceSwitcher /><SystemMonitorPopover /></div>
           </header>
-          <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 py-4 md:gap-6 md:px-6 md:py-5">
+          <div className="console-body" data-page={activeItem.to.slice(1)} data-detail={isDetail || undefined}>
             <PageCrumbContext.Provider value={setPageCrumb}>
-              <SpaceScopedMain>{children}</SpaceScopedMain>
+              <PageActions.Provider value={actions}>
+                <SpaceScopedMain>{children}</SpaceScopedMain>
+              </PageActions.Provider>
             </PageCrumbContext.Provider>
           </div>
         </SidebarInset>
@@ -261,62 +248,53 @@ function SpaceShell({ children }: { children: ReactNode }) {
   )
 }
 
-/** Collapsible nav group (design `grph`): uppercase label + chevron; always open in icon rail. */
-function NavGroupSection({ group, pathname }: { group: NavGroup; pathname: string }) {
-  const { state, isMobile } = useSidebar()
-  const [open, setOpen] = useState(true)
-  const iconRail = state === 'collapsed' && !isMobile
-
+function SearchButton({ onSearch }: { onSearch: () => void }) {
+  const { isMobile, setOpenMobile } = useSidebar()
   return (
-    <Collapsible open={open || iconRail} onOpenChange={setOpen}>
-      <SidebarGroup>
-        <SidebarGroupLabel
-          render={<CollapsibleTrigger tabIndex={iconRail ? -1 : undefined} />}
-          className="hover:text-sidebar-foreground cursor-pointer uppercase tracking-wider transition-colors"
-        >
-          {group.label}
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              'ml-auto transition-transform motion-reduce:transition-none',
-              !open && '-rotate-90',
-            )}
-          />
-        </SidebarGroupLabel>
-        <CollapsibleContent>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {group.items.map((item) => {
-                const Icon = item.icon
-                const isActive = pathname === item.to || pathname.startsWith(`${item.to}/`)
-                return (
-                  <SidebarMenuItem key={item.to}>
-                    <SidebarMenuButton
-                      render={<Link to={item.to} />}
-                      isActive={isActive}
-                      tooltip={item.label}
-                    >
-                      <Icon className="size-4" />
-                      <span>{item.label}</span>
-                      {item.dot ? (
-                        <span
-                          role="img"
-                          aria-label={item.dot.label}
-                          className={cn(
-                            'ml-auto size-2 shrink-0 rounded-full',
-                            'group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-1 group-data-[collapsible=icon]:right-1',
-                            item.dot.tone === 'destructive' ? 'bg-destructive' : 'bg-warning',
-                          )}
-                        />
-                      ) : null}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </CollapsibleContent>
-      </SidebarGroup>
+    <SidebarMenuButton className="console-search" tooltip="Быстрый поиск" aria-label="Быстрый поиск" onClick={() => {
+      if (isMobile) setOpenMobile(false)
+      onSearch()
+    }}>
+      <SearchIcon aria-hidden/><span>Быстрый поиск…</span><kbd>Ctrl K</kbd>
+    </SidebarMenuButton>
+  )
+}
+
+function NavGroupSection({ group, pathname }: { group: NavGroup; pathname: string }) {
+  const { state, isMobile, setOpenMobile } = useSidebar()
+  const rail = state === 'collapsed' && !isMobile
+  const current = (item: NavItem) => pathname === item.to || pathname.startsWith(item.to + '/')
+  const active = group.items.some(current)
+  const [open, setOpen] = useState(active)
+  useEffect(() => { setOpen(active) }, [active, pathname])
+  const Icon = group.items[0].icon
+  const nested = !rail && group.items.length > 1
+  const dot = group.items.find(i => i.dot)?.dot
+  const mark = (item?: NavItem['dot']) => item && <span role="img" aria-label={item.label}
+    className={cn('console-dot',item.tone === 'destructive' ? 'bg-destructive' : 'bg-warning')} />
+  const items = <SidebarMenu className={nested ? 'console-sub' : 'console-menu'}>
+    {group.items.map(item => (
+      <SidebarMenuItem key={item.to}>
+        <SidebarMenuButton
+          render={<Link to={item.to} activeOptions={{exact: item.to === '/dashboard'}} />}
+          isActive={current(item)} tooltip={item.label} aria-label={item.label}
+          onClick={() => { if (isMobile) setOpenMobile(false) }}>
+          {!nested && <item.icon aria-hidden/>}
+          {!rail && <span>{item.label}</span>}
+          {mark(item.dot)}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    ))}
+  </SidebarMenu>
+  if (!nested) return items
+  return (
+    <Collapsible className="console-group" open={open} onOpenChange={setOpen}>
+      {group.heading && <div className="console-label">{group.heading}</div>}
+      <CollapsibleTrigger className="console-category">
+        <Icon aria-hidden/><span>{group.label}</span>
+        {!open && mark(dot)}<ChevronDownIcon aria-hidden/>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{items}</CollapsibleContent>
     </Collapsible>
   )
 }
@@ -325,7 +303,7 @@ function NavGroupSection({ group, pathname }: { group: NavGroup; pathname: strin
 function SpaceScopedMain({ children }: { children: ReactNode }) {
   const { spaceId } = useSpaceId()
   return (
-    <div key={spaceId ?? 'default'} className="flex min-w-0 flex-1 flex-col gap-4 md:gap-6">
+    <div key={spaceId ?? 'default'} className="flex min-w-0 flex-1 flex-col gap-4">
       {children}
     </div>
   )

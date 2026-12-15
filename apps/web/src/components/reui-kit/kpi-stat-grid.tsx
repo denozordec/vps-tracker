@@ -5,7 +5,6 @@ import { Frame, FramePanel } from '@/components/reui/frame'
 import { Badge } from '@/components/reui/badge'
 import { cn } from '@cfdm/ui/lib/utils'
 import { kpiCols } from './kpi-cols'
-import { IconTile } from '@/components/reui/icon-tile'
 import { Skeleton } from '@cfdm/ui/components/skeleton'
 
 export type KpiStatVariant = 'default' | 'warning' | 'destructive'
@@ -40,8 +39,6 @@ export type OpsKpiCard = KpiStatCardData
 /** @deprecated Use KpiStatCardData — type alias for CFDM kit parity */
 export type KpiStatCard = KpiStatCardData
 
-const DEFAULT_ICON_CLASS = 'text-muted-foreground [&_svg]:text-current'
-
 const VALUE_VARIANT_CLASS: Record<KpiStatVariant, string> = {
   default: 'text-foreground',
   // text-warning on white fails contrast; readable *-foreground in light theme.
@@ -64,55 +61,23 @@ function isSelected(item: KpiStatItem): boolean {
   return Boolean(item.selected ?? item.active)
 }
 
-const HINT_BADGE_VARIANT = {
-  default: 'outline',
-  warning: 'warning-light',
-  destructive: 'destructive-light',
-} as const
-
-function resolveFooter(item: KpiStatItem): ReactNode {
-  if (item.footer) return item.footer
-  if (typeof item.hint === 'string') {
-    return (
-      <Badge variant={HINT_BADGE_VARIANT[item.variant ?? 'default']} size="sm">
-        {item.hint}
-      </Badge>
-    )
-  }
-  if (item.hint) return item.hint
-  return null
-}
-
 function KpiStatCardBody({ item }: { item: KpiStatItem }) {
-  const footer = resolveFooter(item)
-  const valueVariant = item.variant ?? 'default'
-
+  const hint = item.footer ?? item.hint
+  const warning = item.variant === 'warning' || item.variant === 'destructive'
   return (
-    <div className="relative z-10 flex h-full items-center gap-3">
-      {item.icon ? (
-        <IconTile
-          variant="elevated"
-          aria-hidden="true"
-          className={cn('size-10.5', item.iconClassName ?? DEFAULT_ICON_CLASS)}
-        >
-          {item.icon}
-        </IconTile>
-      ) : null}
-
-      {/* Design «VPS-Tracker» KPI: label, then value + hint Badge on one baseline. */}
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="text-muted-foreground truncate text-sm font-medium">{item.label}</div>
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span
-            className={cn(
-              'text-2xl leading-none font-semibold tracking-tight tabular-nums',
-              VALUE_VARIANT_CLASS[valueVariant],
-            )}
-          >
-            {item.value}
-          </span>
-          {footer ? <span className="shrink-0">{footer}</span> : null}
-        </div>
+    <div className="stat-content relative flex h-full min-w-0 flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-[13px] font-medium text-muted-foreground">
+        <span>{item.label}</span>
+        {item.icon && <span aria-hidden className={cn('stat-symbol shrink-0', item.iconClassName)}>{item.icon}</span>}
+      </div>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className={cn('stat-value text-2xl font-semibold leading-tight tracking-tight tabular-nums', VALUE_VARIANT_CLASS[item.variant ?? 'default'])}>
+          {item.value}
+        </span>
+        {hint && (warning
+          ? <Badge variant={item.variant === 'warning' ? 'warning-light' : 'destructive-light'} size="sm">{hint}</Badge>
+          : <span className="stat-caption text-xs text-muted-foreground">{hint}</span>
+        )}
       </div>
     </div>
   )
@@ -239,7 +204,7 @@ function KpiStatCardItem({ item }: { item: KpiStatItem }) {
   if (item.to) {
     return (
       <div className={cellClass}>
-        <Link to={item.to} search={item.search} className="block focus-visible:outline-none">
+        <Link to={item.to} search={item.search} className="block h-full focus-visible:outline-none">
           <KpiStatCardBody item={item} />
         </Link>
       </div>
@@ -315,7 +280,7 @@ export function KpiStatGrid({
 
   // Макет (TplVps `cap3 knN`) и EvoBGP: одна панель, ячейки через 1px-разделитель, не больше 4 колонок.
   return (
-    <Frame spacing="sm" className={cn('@container w-full min-w-0', className)} aria-label={ariaLabel}>
+    <Frame spacing="sm" className={cn('stat-strip @container w-full min-w-0', className)} aria-label={ariaLabel}>
       <FramePanel className="overflow-hidden p-0">
         <div className={cn('bg-border grid gap-px', stripCols(list.length || 1))}>
           {list.map((item, index) => (
@@ -331,7 +296,7 @@ function stripCols(count: number): string {
   if (count <= 1) return 'grid-cols-1'
   if (count === 2) return 'grid-cols-1 @xl:grid-cols-2'
   if (count === 3) return 'grid-cols-1 @2xl:grid-cols-3'
-  if (count === 4) return 'grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-4'
+  if (count === 4) return 'grid-cols-2 @4xl:grid-cols-4'
   // 5+ — по 3 в ряд, чтобы не оставалась пустая серая ячейка (6 = 3+3).
   return 'grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3'
 }

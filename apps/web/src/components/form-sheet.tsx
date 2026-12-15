@@ -42,9 +42,9 @@ export function FormSheet({
         side="right"
         className="w-full gap-0 overflow-hidden p-0 sm:max-w-md"
       >
-        <SheetHeader className="shrink-0 border-b border-border/50">
-          <SheetTitle>{title}</SheetTitle>
-          {description ? <SheetDescription>{description}</SheetDescription> : null}
+        <SheetHeader className="shrink-0 gap-1 border-b pr-12 sm:pl-5">
+          <SheetTitle className="font-semibold tracking-tight">{title}</SheetTitle>
+          {description ? <SheetDescription className="text-[13px] leading-5">{description}</SheetDescription> : null}
         </SheetHeader>
         <form
           className="flex min-h-0 flex-1 flex-col"
@@ -53,11 +53,11 @@ export function FormSheet({
             onSubmit?.()
           }}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-5">
             {children}
           </div>
           {onSubmit ? (
-            <SheetFooter className="shrink-0 border-t border-border/50">
+            <SheetFooter className="shrink-0 border-t bg-muted/25 sm:flex-row sm:justify-end sm:px-5">
               <LoadingButton type="submit" loading={submitting} disabled={submitDisabled}>
                 {submitLabel}
               </LoadingButton>

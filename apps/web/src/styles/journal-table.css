@@ -1,0 +1,51 @@
+.journal-workspace { container: journal / inline-size; }
+.journal-summary, .journal-tools, .journal-legend, .journal-legend > span, .journal-shares {
+  display: flex;
+  align-items: center;
+}
+.journal-summary {
+  width: 100%;
+  flex-wrap: wrap;
+  padding: 12px 0 2px;
+  gap: 12px clamp(18px, 3cqw, 40px);
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.journal-sum { display: grid; gap: 2px; }
+.journal-sum strong { font-size: 21px; line-height: 1.2; font-weight: 600; color: var(--foreground); letter-spacing: -.025em; }
+.journal-tools { gap: 6px; margin-left: auto; color: var(--foreground); }
+.journal-mix { flex: 1 1 285px; max-width: 520px; }
+.journal-legend { justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; }
+.journal-legend > span { flex-wrap: wrap; gap: 5px; }
+.journal-legend i { width: 7px; height: 7px; border-radius: 50%; }
+.journal-legend b { color: var(--foreground); font-weight: 500; }
+.journal-shares { gap: 2px; margin-block: 4px -5px; }
+.journal-shares > span { display:grid; align-items:center; height:14px; }
+.journal-shares > span::after { content:""; background:currentColor; height:4px; border-radius:2px; }
+.journal-mix [data-muted=true] { opacity:.55; }
+.journal-mix:has([data-muted=true]) .journal-shares [data-muted=false]::after { height:7px; }
+.journal-mix:has([data-muted=true]) .journal-legend [data-muted=false] { color:var(--foreground); }
+@container journal (max-width: 795px) {
+  .journal-legend { flex-wrap: nowrap; gap: 6px; }
+  .journal-legend b { flex-basis: 100%; }
+  .journal-legend > span { gap: 2px 4px; }
+  .journal-legend > :last-child { justify-content: end; text-align: right; }
+  .journal-mix { flex-basis: 200px; }
+  .journal-legend i { display: none; }
+  .journal-shares { margin-top: 5px; }
+}
+@container journal (max-width: 610px) {
+  .journal-summary { padding: 3px 2px 11px; gap: 10px 6px; }
+  .journal-sum strong { font-size: 17px; }
+  .journal-mix { order: 2; flex: 1 0 100%; max-width: none; }
+  .journal-legend { flex-wrap: wrap; }
+  .journal-legend b { flex-basis: auto; }
+}
+@container journal (max-width: 392px) {
+  .journal-legend { flex-wrap: nowrap; }
+  .journal-legend b { flex-basis: 100%; }
+  .journal-tools { gap: 4px; }
+  .journal-tools > button { padding-inline: 8px; }
+}

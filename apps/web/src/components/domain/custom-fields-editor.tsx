@@ -77,18 +77,18 @@ function SortableFieldRow({
     <div
       ref={setNodeRef}
       style={style}
-      className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-start"
+      className="settings-custom-row grid items-start gap-2"
     >
       <button
         type="button"
-        className="mt-2 flex size-8 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+        className="mt-6 flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
         aria-label="Перетащить"
         {...attributes}
         {...listeners}
       >
         <GripVerticalIcon className="size-4" />
       </button>
-      <div className="grid flex-1 gap-3 sm:grid-cols-3">
+      <div className="grid min-w-0 gap-3">
         <Controller
           control={control}
           name={`customFields.${index}.label`}
@@ -123,7 +123,6 @@ function SortableFieldRow({
               label="Ключ"
               htmlFor={`custom-field-key-${index}`}
               error={rowErrors?.key?.message}
-              description="panel_url"
             >
               <Input
                 id={`custom-field-key-${index}`}
@@ -164,7 +163,7 @@ function SortableFieldRow({
             type="button"
             variant="ghost"
             size="icon"
-            className="mt-1 shrink-0 text-muted-foreground hover:text-destructive"
+            className="mt-6 shrink-0 text-muted-foreground hover:text-destructive"
             aria-label="Удалить поле"
           >
             <Trash2Icon className="size-4" />
@@ -244,7 +243,7 @@ export function CustomFieldsEditor({ control, setValue, errors }: CustomFieldsEd
           ))}
         </SortableContext>
       </DndContext>
-      <Button type="button" variant="outline" className="w-fit" onClick={handleAdd}>
+      <Button type="button" size="sm" variant="outline" className="w-fit" onClick={handleAdd}>
         <PlusIcon data-icon="inline-start" />
         Добавить поле
       </Button>

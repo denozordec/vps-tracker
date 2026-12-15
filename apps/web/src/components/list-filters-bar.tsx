@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { SearchIcon, XIcon } from 'lucide-react'
 
 import { Input } from '@cfdm/ui/components/input'
@@ -11,6 +11,8 @@ export interface FilterChip {
   label: string
   onRemove: () => void
 }
+
+export const GridTools = createContext<{ view: ReactNode; selection: ReactNode } | null>(null)
 
 interface ListFiltersSearchProps {
   value: string
@@ -32,17 +34,24 @@ export function ListFiltersSearch({
   spellCheck = false,
 }: ListFiltersSearchProps) {
   return (
-    <div className={cn('relative w-[220px] max-w-full', className)}>
+    <div className={cn('list-search relative min-w-0 grow basis-36 sm:basis-52', className)}>
       <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
+        aria-label={placeholder}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="pl-8"
+        className={cn("pl-8", value && "pr-8")}
         autoComplete={autoComplete}
         name={name}
         spellCheck={spellCheck}
       />
+      {value && (
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Очистить поиск"
+          className="absolute right-0.5 top-1/2 -translate-y-1/2" onClick={() => onChange('')}>
+          <XIcon />
+        </Button>
+      )}
     </div>
   )
 }
@@ -118,6 +127,7 @@ export function FilterToggleChip({ label, active, onClick }: FilterToggleChipPro
 }
 
 interface ListFiltersBarProps {
+  tabs?: ReactNode
   search?: ListFiltersSearchProps
   controls?: ReactNode
   chips?: FilterChip[]
@@ -130,6 +140,7 @@ interface ListFiltersBarProps {
 }
 
 export function ListFiltersBar({
+  tabs,
   search,
   controls,
   chips,
@@ -140,19 +151,21 @@ export function ListFiltersBar({
   showReset,
   toggles,
 }: ListFiltersBarProps) {
-  // Однострочный тулбар для шапки Frame (MikrotikManager v2): контролы → поиск → сброс; чипы — строкой ниже.
-  // «Показано N из M» показываем только когда фильтр что-то скрыл; общий счёт — в футере пагинации.
-  const filtered = shown != null && total != null && shown !== total
+  const filtered = showReset && shown != null && total != null && shown !== total
+  const tools = useContext(GridTools)
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-      {controls}
-      {toggles}
+    <div className="list-filters-bar flex w-full min-w-0 flex-wrap items-center gap-2">
+      {tabs}
       {search ? <ListFiltersSearch {...search} /> : null}
-      {onReset ? <FilterResetButton onClick={onReset} visible={Boolean(showReset)} /> : null}
-      {filtered ? <FilterResultsCount shown={shown} total={total} suffix={resultsSuffix} /> : null}
-      {chips?.length ? (
-        <div className="basis-full">
-          <FilterActiveChips chips={chips} />
+      {controls}
+      {tools?.view}
+      {toggles}
+      {chips?.length || showReset || tools?.selection ? (
+        <div className="list-filter-results order-last flex min-w-0 flex-wrap items-center gap-2">
+          {tools?.selection}
+          {chips?.length ? <FilterActiveChips chips={chips} /> : null}
+          {filtered ? <FilterResultsCount shown={shown} total={total} suffix={resultsSuffix} /> : null}
+          {onReset ? <FilterResetButton onClick={onReset} visible={Boolean(showReset)} /> : null}
         </div>
       ) : null}
     </div>

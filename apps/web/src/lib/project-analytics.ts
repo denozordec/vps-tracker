@@ -45,7 +45,7 @@ export function vpsBelongsToProject(
   return name !== '' && name.toLowerCase() === project.name.toLowerCase()
 }
 
-function projectLookup(projects: ServerProject[]) {
+export function projectLookup(projects: ServerProject[]) {
   const ids = new Map(projects.map((p) => [p.id, p]))
   const names = new Map(projects.map((p) => [p.name.trim().toLowerCase(), p]))
   return (v: Vps) => v.projectId ? ids.get(v.projectId) : names.get(v.project?.trim().toLowerCase() ?? '')

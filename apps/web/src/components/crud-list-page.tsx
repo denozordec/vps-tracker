@@ -8,6 +8,7 @@ interface CrudListPageProps<T> {
   title: string
   description?: string
   actions?: ReactNode
+  heading?: ReactNode
   data: T | undefined
   isLoading: boolean
   isError: boolean
@@ -26,6 +27,7 @@ export function CrudListPage<T>({
   title,
   description,
   actions,
+  heading,
   data,
   isLoading,
   isError,
@@ -42,6 +44,7 @@ export function CrudListPage<T>({
   return (
     <PageShell>
       <PageHeader title={title} description={description} actions={actions} />
+      {heading}
       <QueryState
         data={data}
         isLoading={isLoading}

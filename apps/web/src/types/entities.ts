@@ -228,6 +228,7 @@ export interface ServerProject {
 }
 
 export interface DataSnapshot {
+  spaceId?: string
   vps: Vps[]
   providers: Provider[]
   providerAccounts: ProviderAccount[]

@@ -1,0 +1,36 @@
+.probe-page { container: probes / inline-size; }
+.probe-host { display:flex; align-items:center; gap:8px; width:214px; min-width:0; }
+.probe-history [data-slot=data-grid-table] td { font-variant-numeric:tabular-nums; }
+.probe-matrix .probe-service { max-width:180px; }
+.probe-matrix [data-slot=data-grid-table] .probe-result { text-align:center; padding-inline:4px; }
+.probe-matrix .probe-result > div { justify-content:center; margin:0; }
+.probe-matrix th.probe-result button { position:relative; padding-inline:16px; }
+.probe-matrix th.probe-result button > svg { position:absolute; right:0; }
+.probe-matrix .probe-result > button { display:inline-flex; align-items:center; justify-content:center; min-width:36px; min-height:36px; border-radius:10px; }
+.probe-matrix .probe-result > button:hover { background:var(--muted); }
+.probe-matrix .probe-result > button:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
+.probe-matrix .probe-summary { min-width:116px; padding-inline:12px; }
+.probe-summary:is(:hover,:focus-within) [data-slot=progress] { transform:scaleY(1.4); }
+.probe-timing { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:16px; padding:12px 16px; }
+.probe-times { display:flex; align-items:center; gap:10px; }
+.probe-strip { grid-column:2; grid-row:1; min-width:0; }
+.probe-strip > :last-child { gap:8px; flex-wrap:wrap; }
+.probe-selector { display:flex; align-items:center; gap:10px; }
+.probe-steps { display:flex; align-items:center; gap:4px; }
+@container probes (max-width: 930px) {
+  .probe-timing { grid-template-columns:1fr auto; gap:10px; }
+  .probe-strip { grid-column:1/-1; grid-row:2; }
+}
+@container probes (max-width: 610px) {
+  .probe-timing { padding:10px; }
+  .probe-selector { display:contents; }
+  .probe-steps { grid-column:2; grid-row:1; }
+  .probe-selector [role=group], .probe-selector > [data-slot=toggle-group] { grid-column:1/-1; width:100%; }
+  .probe-selector [data-slot=toggle-group-item] { flex:1; }
+  .probe-host { width:139px; gap:5px; }
+  .probe-host .probe-provider { display:none; }
+  .probe-page [data-slot=data-grid-table] .probe-identity { width:158px !important; }
+  .probe-matrix .probe-summary { min-width:90px; padding-inline:6px; }
+  .probe-matrix .probe-service { max-width:136px; }
+  .probe-matrix [data-slot=data-grid-table] [data-slot=progress] { width:72px; }
+}

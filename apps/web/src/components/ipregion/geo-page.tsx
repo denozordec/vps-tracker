@@ -1,25 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  CalendarClockIcon,
-  CopyIcon,
-  GlobeIcon,
-  MapPinIcon,
-  RouterIcon,
-  ServerIcon,
-  ShieldAlertIcon,
-} from 'lucide-react'
+import { SectionHeading } from '@/components/section-heading'
+import { historyPeriod, ProbeCommands, ProbeIdentity, useProbeTable } from '@/components/censorcheck/probe-layout'
 
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
-import { Button } from '@cfdm/ui/components/button'
-import { ToggleGroup, ToggleGroupItem } from '@cfdm/ui/components/toggle-group'
+import { ChartNoAxesColumnIcon, ClockIcon, ListFilterIcon, ServerIcon } from 'lucide-react'
 import { CountedLineTabs } from '@/components/counted-line-tabs'
-import { KpiStatGrid, ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
-import { Filters, type Filter, type FilterFieldConfig } from '@/components/reui/filters'
+import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import { QueryState } from '@/components/query-state'
 import { TableSkeleton } from '@/components/skeletons'
-import { copyText } from '@/lib/clipboard'
 import { useSpaceId } from '@/lib/space'
 import {
   ipregionCurrentQueryOptions,
@@ -44,77 +34,51 @@ import {
 } from './geo-filters'
 import {
   IPREGION_STATUS_LABELS,
-  LAUNCHER_CMD,
-  LAUNCHER_CMD_DAILY,
-  LAUNCHER_CMD_ROS,
-  LAUNCHER_CMD_ROS_DAILY,
   formatCheckedAt,
+  runHosterLabel,
+  runSearchText,
   type IpregionRunDto,
 } from './types'
 
-type GroupMode = 'vps' | 'service'
 type TabId = 'current' | 'history'
-
-const FILTER_FIELDS: FilterFieldConfig[] = [
-  { key: 'q', label: 'Поиск', type: 'text', defaultOperator: 'contains', placeholder: 'IP, DNS, хостер, ISO' },
-  {
-    key: 'status',
-    label: 'Статус',
-    type: 'multiselect',
-    defaultOperator: 'is_any_of',
-    options: [
-      { value: 'ok', label: 'Страна' },
-      { value: 'na', label: 'N/A' },
-      { value: 'denied', label: 'Отказ' },
-      { value: 'rate_limit', label: 'Лимит' },
-      { value: 'server_error', label: 'Ошибка' },
-    ],
-  },
-  { key: 'service', label: 'Сервис', type: 'text', defaultOperator: 'is_any_of' },
-  { key: 'hoster', label: 'Хостер', type: 'text', defaultOperator: 'contains' },
-  { key: 'country', label: 'Страна', type: 'text', defaultOperator: 'contains' },
-  {
-    key: 'matched',
-    label: 'Привязка',
-    type: 'select',
-    defaultOperator: 'is',
-    options: [
-      { value: 'matched', label: 'Известный VPS' },
-      { value: 'unmatched', label: 'Unknown VPS' },
-    ],
-  },
-]
 
 const historyColumns: DataGridColumn<IpregionRunDto>[] = [
   {
-    key: 'ip',
-    header: 'IP',
-    sortValue: (row) => row.probePublicIp,
-    cell: (row) => row.probePublicIp,
-  },
-  {
     key: 'vps',
-    header: 'VPS',
-    sortValue: (row) => row.vps?.dns ?? '',
-    cell: (row) => row.vps?.dns || (row.matchedVpsId ? row.matchedVpsId : 'Unknown VPS'),
+    header: 'VPS / IP',
+    icon: ServerIcon,
+    enableHiding: false,
+    headerClassName: 'probe-identity',
+    className: 'probe-identity',
+    sortValue: row => row.vps?.dns || row.probePublicIp,
+    size: 240,
+    enablePinning: true,
+    cell: row => <ProbeIdentity run={row} />,
   },
   {
     key: 'status',
     header: 'Статус',
+    icon: ListFilterIcon,
+    sortValue: row => IPREGION_STATUS_LABELS[row.status] ?? row.status,
     cell: (row) => (
       <StatusBadge status={row.status} label={IPREGION_STATUS_LABELS[row.status] ?? row.status} />
     ),
   },
   {
     key: 'summary',
-    header: 'OK / всего',
+    icon: ChartNoAxesColumnIcon,
+    header: 'Определено / всего',
     sortValue: (row) => row.summary.ok,
     sortingFn: 'basic',
-    cell: (row) => `${row.summary.ok} / ${row.summary.total}`,
+    cell: ({ summary: { ok, total } }) => total
+      ? `${ok} / ${total}`
+      : <span className="text-muted-foreground">—</span>,
   },
   {
     key: 'createdAt',
     header: 'Проверено',
+    icon: ClockIcon,
+    className: 'text-muted-foreground whitespace-nowrap',
     sortValue: (row) => row.createdAt,
     cell: (row) => formatCheckedAt(row.createdAt),
   },
@@ -123,8 +87,6 @@ const historyColumns: DataGridColumn<IpregionRunDto>[] = [
 export function GeoPage() {
   const { spaceId } = useSpaceId()
   const [tab, setTab] = useState<TabId>('current')
-  const [group, setGroup] = useState<GroupMode>('vps')
-  const [filters, setFilters] = useState<Filter[]>([])
   const [selected, setSelected] = useState<IpregionRunDto | null>(null)
   const [snapshotIndex, setSnapshotIndex] = useState<number | null>(null)
 
@@ -145,120 +107,36 @@ export function GeoPage() {
     if (!asOf) return currentQuery.data?.items ?? []
     return latestRunsAsOf(allRuns, asOf)
   }, [allRuns, currentQuery.data?.items, resolvedIndex, ticks])
-  const filtered = useMemo(
-    () => filterIpregionRuns(snapshotRuns, filters),
-    [snapshotRuns, filters],
+  const copyLauncher = <ProbeCommands kind="ipregion" />
+  const { group, filtered, serviceGroups, serviceKeys, gridProps } = useProbeTable(
+    snapshotRuns, filterIpregionRuns, serviceMatrixRows, IPREGION_STATUS_LABELS, 'IP, DNS, хостер, сервис, ISO…', copyLauncher,
   )
-  const serviceGroups = useMemo(() => serviceMatrixRows(filtered), [filtered])
 
   const matched = filtered.filter((row) => row.matchedVpsId).length
   const countries = uniqueCountries(filtered).length
   const mismatches = filtered.filter(hasGeoDisagreement).length
 
-  const copyLauncher = (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => void copyText(LAUNCHER_CMD, 'Команда скопирована')}
-      >
-        <CopyIcon data-icon="inline-start" />
-        Скопировать команду
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => void copyText(LAUNCHER_CMD_DAILY, 'Команда для ежедневного запуска скопирована')}
-      >
-        <CalendarClockIcon data-icon="inline-start" />
-        Раз в день
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => void copyText(LAUNCHER_CMD_ROS, 'Команда MikroTik скопирована')}
-      >
-        <RouterIcon data-icon="inline-start" />
-        MikroTik
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => void copyText(LAUNCHER_CMD_ROS_DAILY, 'Команда MikroTik для ежедневного запуска скопирована')}
-      >
-        <RouterIcon data-icon="inline-start" />
-        MikroTik · день
-      </Button>
-    </>
-  )
-
-  const matrixToolbar = (
-    <>
-      <Filters
-        filters={filters}
-        fields={FILTER_FIELDS}
-        onChange={setFilters}
-        trigger={
-          <Button type="button" variant="outline">
-            Фильтры
-          </Button>
-        }
-      />
-      <ToggleGroup
-        variant="outline"
-        size="sm"
-        spacing={0}
-        value={[group]}
-        onValueChange={(next) => {
-          const selectedMode = next[0]
-          if (selectedMode === 'vps' || selectedMode === 'service') setGroup(selectedMode)
-        }}
-        aria-label="Группировка"
-      >
-        <ToggleGroupItem value="vps">По VPS</ToggleGroupItem>
-        <ToggleGroupItem value="service">По сервису</ToggleGroupItem>
-      </ToggleGroup>
-    </>
-  )
-
   return (
-    <PageShell>
+    <PageShell className="probe-page">
       <PageHeader
         title="GeoIP"
         description="Страны по GeoIP-сервисам с VPS или MikroTik 7.22+."
         actions={copyLauncher}
       />
-      <KpiStatGrid
-        items={[
-          {
-            id: 'probes',
-            label: 'Пробы',
-            value: filtered.length,
-            icon: <GlobeIcon />,
-          },
-          {
-            id: 'matched',
-            label: 'Известные VPS',
-            value: matched,
-            icon: <ServerIcon />,
-          },
-          {
-            id: 'countries',
-            label: 'Уникальные страны',
-            value: countries,
-            icon: <MapPinIcon />,
-          },
-          {
-            id: 'mismatch',
-            label: 'Расхождения GeoIP',
-            value: mismatches,
-            icon: <ShieldAlertIcon />,
-            variant: mismatches > 0 ? 'warning' : 'default',
-          },
-        ]}
-        isLoading={currentQuery.isLoading}
+      <SectionHeading
+        kind="geo"
+        title="География IP-адресов"
+        meta={tab === 'history' ? historyPeriod(historyQuery.data?.items) : (
+          currentQuery.isSuccess && (
+            <>
+              <span>Пробы <b>{filtered.length}</b></span>
+              <span>Известные VPS <b>{matched}</b></span>
+              <span>Страны <b>{countries}</b></span>
+              <span data-health={mismatches ? 'warning' : undefined}>С расхождениями <b>{mismatches}</b></span>
+            </>
+          )
+        )}
       />
-
       <CountedLineTabs
         tabs={[
           { id: 'current', label: 'Текущие', count: currentQuery.data?.items.length },
@@ -269,7 +147,7 @@ export function GeoPage() {
       />
 
       {tab === 'current' ? (
-        <div className="flex min-w-0 w-full flex-col gap-3">
+        <div className="flex min-w-0 w-full flex-col gap-4">
           <BlockingSnapshotScrubber
             ticks={ticks}
             index={resolvedIndex}
@@ -282,30 +160,23 @@ export function GeoPage() {
             isError={currentQuery.isError}
             error={currentQuery.error}
             onRetry={() => void currentQuery.refetch()}
-            empty={filtered.length === 0}
-            emptyTitle="Пока нет проверок"
-            emptyDescription={`На VPS: ${LAUNCHER_CMD}. На MikroTik 7.22+: ${LAUNCHER_CMD_ROS}`}
-            emptyAction={copyLauncher}
             skeleton={<TableSkeleton />}
           >
-            {(rows) =>
-              group === 'vps' ? (
-                <GeoVpsGrid
-                  toolbar={matrixToolbar}
-                  runs={rows}
-                  onRowClick={setSelected}
-                  emptyAction={copyLauncher}
-                />
-              ) : (
-                <GeoServiceGrid
-                  toolbar={matrixToolbar}
-                  groups={serviceGroups}
-                  runs={rows}
-                  onProbeClick={setSelected}
-                  emptyAction={copyLauncher}
-                />
-              )
-            }
+            {(rows) => group === 'vps' ? (
+              <GeoVpsGrid
+                runs={rows}
+                serviceKeys={serviceKeys}
+                onRowClick={setSelected}
+                {...gridProps}
+              />
+            ) : (
+              <GeoServiceGrid
+                groups={serviceGroups}
+                runs={rows}
+                onProbeClick={setSelected}
+                {...gridProps}
+              />
+            )}
           </QueryState>
         </div>
       ) : (
@@ -313,6 +184,25 @@ export function GeoPage() {
           title="История проверок"
           description="Все сохранённые прогоны ipregion."
           hideHeader
+          className="probe-history"
+          inventory={{
+            placeholder: 'IP, DNS, хостер, дата…',
+            search: row => [runSearchText(row), formatCheckedAt(row.createdAt), IPREGION_STATUS_LABELS[row.status]],
+            segments: [
+              { label: 'Расхождения', test: hasGeoDisagreement },
+              { label: 'Частичные', test: row => row.status === 'partial' },
+            ],
+            facets: [
+              { label: 'Хостер', value: row => runHosterLabel(row) || 'Неизвестный хостер' },
+              { label: 'Страна VPS', value: row => row.vps?.country || 'Не указана' },
+              { label: 'Статус', value: row => IPREGION_STATUS_LABELS[row.status] ?? row.status },
+              { label: 'Привязка', value: row => row.matchedVpsId ? 'Известный VPS' : 'Неизвестный VPS' },
+            ],
+          }}
+          initialSorting={[{ id: 'createdAt', desc: true }]}
+          tableWidth="auto"
+          pinLeftColumnIds={['vps']}
+          horizontalScroll
           columns={columnDefFromDataGrid(historyColumns)}
           data={historyQuery.data?.items ?? []}
           getRowId={(row) => row.id}
@@ -323,7 +213,7 @@ export function GeoPage() {
           onRowClick={setSelected}
           emptyState={{
             title: 'История пуста',
-            description: `На VPS: ${LAUNCHER_CMD}. На MikroTik 7.22+: ${LAUNCHER_CMD_ROS}`,
+            description: 'Сохранённых проверок нет',
             action: copyLauncher,
           }}
         />

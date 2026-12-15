@@ -71,7 +71,7 @@ export function StatusMatrixCell({
         render={
           <button
             type="button"
-            className="inline-flex"
+            aria-label={tip}
             onClick={(event) => {
               if (!onSelect) return
               event.stopPropagation()

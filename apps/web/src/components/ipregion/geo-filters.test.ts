@@ -71,6 +71,14 @@ const run = (overrides: Partial<IpregionRunDto> = {}): IpregionRunDto => ({
 })
 
 describe('filterIpregionRuns', () => {
+  it('в поиске отличает ISO от фрагмента имени сервиса', () => {
+    const filter: Filter[] = [{ id: 'search', field: 'q', operator: 'contains', values: ['se'] }]
+    const result = { ...run().results![0]!, serviceKey: 'google search captcha' }
+    const nl = run({ results: [result] })
+    const se = run({ results: [{ ...result, countryIpv6: 'SE (ARN)' }] })
+    expect(filterIpregionRuns([nl, se], filter)).toEqual([se])
+  })
+
   it('фильтрует по ISO страны', () => {
     const filters: Filter[] = [
       { id: '1', field: 'country', operator: 'contains', values: ['NL'] },

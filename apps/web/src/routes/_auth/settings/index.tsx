@@ -14,6 +14,7 @@ import { QueryState } from '@/components/query-state'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { LoadingButton } from '@/components/loading-button'
 import { SelectField } from '@/components/select-field'
+import { SettingsSave } from '@/components/reui-kit/settings-shell'
 import { SettingRow } from '@/components/setting-row'
 import { SettingsCard } from '@/components/reui-kit/settings-card'
 import {
@@ -25,7 +26,7 @@ import {
 import { CustomFieldsEditor } from '@/components/domain/custom-fields-editor'
 import { settingsSchema, type SettingsFormValues } from '@/lib/schemas'
 import { Button } from '@cfdm/ui/components/button'
-import { FieldGroup } from '@cfdm/ui/components/field'
+import { FieldError, FieldGroup } from '@cfdm/ui/components/field'
 import { Input } from '@cfdm/ui/components/input'
 import { Skeleton } from '@cfdm/ui/components/skeleton'
 import { Switch } from '@cfdm/ui/components/switch'
@@ -61,6 +62,7 @@ function SettingsGeneralPage() {
   const form = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
     values: formValues,
+    resetOptions: { keepDirtyValues: true },
   })
 
   async function afterBackupImport() {
@@ -124,29 +126,11 @@ function SettingsGeneralPage() {
       skeleton={<SettingsSkeleton />}
     >
       {() => (
-        <div className="flex flex-col gap-4">
-          {/* preview https://reui.io/preview/base/settings-2 */}
-          <SettingsCard title="Интерфейс" description="Блоки на панели управления">
-            <FieldGroup className="gap-0">
-              <SettingRow
-                title="Быстрые действия"
-                description="KPI-like плитки быстрых переходов под метриками на главной."
-                last
-              >
-                <Switch
-                  checked={showQuickActions}
-                  disabled={isLoading || patchMut.isPending}
-                  onCheckedChange={(checked) =>
-                    patchMut.mutate({ showQuickActions: checked })
-                  }
-                  aria-label="Показывать быстрые действия"
-                />
-              </SettingRow>
-            </FieldGroup>
-          </SettingsCard>
-
+        <div className="settings-columns settings-general">
+          <SettingsSave dirty={form.formState.isDirty} loading={saveMut.isPending} />
           <form
-            className="flex flex-col gap-4"
+            id="settings-form"
+            className="flex min-w-0 flex-col gap-5"
             onSubmit={(e) =>
               void form.handleSubmit((values) => {
                 saveMut.mutate(
@@ -162,14 +146,11 @@ function SettingsGeneralPage() {
             }
           >
             {/* preview https://reui.io/preview/base/settings-3 */}
-            <SettingsCard
-              title="Валюта и курсы"
-              description="Отображение сумм и источник курсов"
-            >
+            <SettingsCard title="Валюта и курсы">
               <FieldGroup className="gap-0">
                 <SettingRow
                   title="Базовая валюта"
-                  description="Валюта для отображения сумм"
+                  description="Для отчётов и итоговых сумм"
                   labelFor="set-cur"
                   compact
                 >
@@ -188,18 +169,20 @@ function SettingsGeneralPage() {
                   />
                 </SettingRow>
                 <SettingRow
-                  title="URL курсов"
-                  description="JSON-источник курсов валют"
+                  title="Источник курсов"
+                  description="Адрес файла с курсами в формате JSON"
                   labelFor="set-rates"
-                  stacked
                 >
-                  <Input
-                    id="set-rates"
-                    className="w-full"
-                    placeholder="https://www.cbr-xml-daily.ru/latest.js"
-                    aria-invalid={!!form.formState.errors.ratesUrl}
-                    {...form.register('ratesUrl')}
-                  />
+                  <div className="flex w-full flex-col gap-1">
+                    <Input
+                      id="set-rates"
+                      className="w-full"
+                      placeholder="https://www.cbr-xml-daily.ru/latest.js"
+                      aria-invalid={!!form.formState.errors.ratesUrl}
+                      {...form.register('ratesUrl')}
+                    />
+                    {form.formState.errors.ratesUrl && <FieldError>Укажите полный URL источника курсов</FieldError>}
+                  </div>
                 </SettingRow>
                 <SettingRow
                   title="Автоконвертация"
@@ -223,114 +206,132 @@ function SettingsGeneralPage() {
 
             <SettingsCard
               title="Кастомные поля VPS"
-              description="Поля отображаются в таблице VPS и в форме редактирования сервера"
-              footer={
-                <LoadingButton
-                  type="submit"
-                  loading={saveMut.isPending}
-                  disabled={!form.formState.isDirty}
-                >
-                  Сохранить
-                </LoadingButton>
-              }
+              description="Дополнительные столбцы таблицы и поля формы сервера"
             >
-              <div className="px-5 py-4">
+              <div className="settings-custom p-4">
                 <CustomFieldsEditor
                   control={form.control}
                   setValue={form.setValue}
                   errors={form.formState.errors.customFields}
                 />
+                {form.formState.errors.customFields?.message && (
+                  <FieldError>{form.formState.errors.customFields.message}</FieldError>
+                )}
               </div>
             </SettingsCard>
           </form>
 
-          <SettingsCard
-            title="Резервные копии"
-            description="Экспорт и импорт данных приложения"
-          >
-            <div className="flex flex-wrap gap-2 px-5 py-4">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  try {
-                    const blob = await api.downloadBackupJson()
-                    const url = URL.createObjectURL(blob)
-                    const a = document.createElement('a')
-                    a.href = url
-                    a.download = `vps-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`
-                    a.click()
-                    URL.revokeObjectURL(url)
-                    toast.success('JSON выгружен')
-                  } catch (e) {
-                    toast.error(e instanceof ApiError ? e.message : 'Ошибка выгрузки')
-                  }
-                }}
-              >
-                <DownloadIcon data-icon="inline-start" />
-                JSON
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  try {
-                    const blob = await api.downloadBackupDatabase()
-                    const url = URL.createObjectURL(blob)
-                    const a = document.createElement('a')
-                    a.href = url
-                    a.download = `vps-tracker-${new Date().toISOString().slice(0, 10)}.db`
-                    a.click()
-                    URL.revokeObjectURL(url)
-                    toast.success('База выгружена')
-                  } catch (e) {
-                    toast.error(e instanceof ApiError ? e.message : 'Ошибка выгрузки')
-                  }
-                }}
-              >
-                <DownloadIcon data-icon="inline-start" />
-                SQLite
-              </Button>
-              <ConfirmDialog
-                title="Импортировать JSON?"
-                description="Текущие данные будут перезаписаны содержимым файла резервной копии."
-                confirmLabel="Выбрать файл"
-                destructive
-                onConfirm={pickJsonFile}
-                trigger={
-                  <LoadingButton
+          <div className="flex min-w-0 flex-col gap-5">
+            <SettingsCard title="Интерфейс">
+              <FieldGroup className="gap-0">
+                <SettingRow
+                  title="Быстрые действия"
+                  description="Показывать на главной ссылки на основные разделы. Изменение применяется сразу."
+                  last
+                >
+                  <Switch
+                    checked={showQuickActions}
+                    disabled={isLoading || patchMut.isPending}
+                    onCheckedChange={(checked) =>
+                      patchMut.mutate({ showQuickActions: checked })
+                    }
+                    aria-label="Показывать быстрые действия"
+                  />
+                </SettingRow>
+              </FieldGroup>
+            </SettingsCard>
+            <SettingsCard title="Резервные копии">
+              <div className="flex flex-col gap-3 p-4">
+                <div role="group" aria-label="Экспорт" className="grid grid-cols-2 gap-2">
+                  <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    loading={importJsonMut.isPending}
+                    onClick={async () => {
+                      try {
+                        const blob = await api.downloadBackupJson()
+                        const url = URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = `vps-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`
+                        a.click()
+                        URL.revokeObjectURL(url)
+                        toast.success('JSON выгружен')
+                      } catch (e) {
+                        toast.error(e instanceof ApiError ? e.message : 'Ошибка выгрузки')
+                      }
+                    }}
                   >
-                    <UploadIcon data-icon="inline-start" />
-                    Импорт JSON
-                  </LoadingButton>
-                }
-              />
-              <ConfirmDialog
-                title="Импортировать SQLite?"
-                description="Текущая база данных будет полностью заменена загруженным файлом .db."
-                confirmLabel="Выбрать файл"
-                destructive
-                onConfirm={pickDbFile}
-                trigger={
-                  <LoadingButton
+                    <DownloadIcon data-icon="inline-start" />
+                    Экспорт JSON
+                  </Button>
+                  <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    loading={importDbMut.isPending}
+                    onClick={async () => {
+                      try {
+                        const blob = await api.downloadBackupDatabase()
+                        const url = URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = `vps-tracker-${new Date().toISOString().slice(0, 10)}.db`
+                        a.click()
+                        URL.revokeObjectURL(url)
+                        toast.success('База выгружена')
+                      } catch (e) {
+                        toast.error(e instanceof ApiError ? e.message : 'Ошибка выгрузки')
+                      }
+                    }}
                   >
-                    <UploadIcon data-icon="inline-start" />
-                    Импорт SQLite
-                  </LoadingButton>
-                }
-              />
-            </div>
-          </SettingsCard>
+                    <DownloadIcon data-icon="inline-start" />
+                    Экспорт SQLite
+                  </Button>
+                </div>
+                <div role="group" aria-label="Импорт" className="grid grid-cols-2 gap-2">
+                  <ConfirmDialog
+                    title="Импортировать JSON?"
+                    description="Текущие данные будут перезаписаны содержимым файла резервной копии."
+                    confirmLabel="Выбрать файл"
+                    destructive
+                    onConfirm={pickJsonFile}
+                    trigger={
+                      <LoadingButton
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        loading={importJsonMut.isPending}
+                      >
+                        <UploadIcon data-icon="inline-start" />
+                        Импорт JSON
+                      </LoadingButton>
+                    }
+                  />
+                  <ConfirmDialog
+                    title="Импортировать SQLite?"
+                    description="Текущая база данных будет полностью заменена загруженным файлом .db."
+                    confirmLabel="Выбрать файл"
+                    destructive
+                    onConfirm={pickDbFile}
+                    trigger={
+                      <LoadingButton
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        loading={importDbMut.isPending}
+                      >
+                        <UploadIcon data-icon="inline-start" />
+                        Импорт SQLite
+                      </LoadingButton>
+                    }
+                  />
+                </div>
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                  Импорт заменит текущие данные копией.
+                </p>
+              </div>
+            </SettingsCard>
+          </div>
         </div>
       )}
     </QueryState>

@@ -12,9 +12,9 @@ interface AuditViewToggleProps {
 export function AuditViewToggle({ view, onViewChange }: AuditViewToggleProps) {
   return (
     <ToggleGroup
-      variant="outline"
+      className="list-status-tabs"
       size="sm"
-      spacing={0}
+      spacing={1}
       value={[view]}
       onValueChange={(next) => {
         const selected = next[0]
@@ -24,11 +24,11 @@ export function AuditViewToggle({ view, onViewChange }: AuditViewToggleProps) {
     >
       <ToggleGroupItem value="timeline" aria-label="Лента">
         <HistoryIcon data-icon="inline-start" />
-        Лента
+        <span className="action-label">Лента</span>
       </ToggleGroupItem>
       <ToggleGroupItem value="table" aria-label="Таблица">
         <TableIcon data-icon="inline-start" />
-        Таблица
+        <span className="action-label">Таблица</span>
       </ToggleGroupItem>
     </ToggleGroup>
   )

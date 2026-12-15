@@ -1,18 +1,16 @@
+import { RU_FILTER_I18N } from '@/lib/filter-i18n'
 import { useMemo, useState } from 'react'
-import { SlidersHorizontalIcon, SaveIcon, Trash2Icon } from 'lucide-react'
+import { SaveIcon, Trash2Icon } from 'lucide-react'
+import { FilterButton } from './inventory-filters'
 
 import { Button } from '@cfdm/ui/components/button'
 import { Checkbox } from '@cfdm/ui/components/checkbox'
 import { Label } from '@cfdm/ui/components/label'
 import { Separator } from '@cfdm/ui/components/separator'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@cfdm/ui/components/popover'
-import { PlusIcon } from 'lucide-react'
+import { InventoryView } from '@/components/reui-kit/inventory'
 
-import { ListFiltersBar, type FilterChip } from '@/components/list-filters-bar'
+import { CountedLineTabs } from '@/components/counted-line-tabs'
+import { ListFiltersBar } from '@/components/list-filters-bar'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import type { DataGridColumnVisibilityOption } from '@/lib/data-grid-column-visibility'
 import type { ColumnVisibilityState } from '@tanstack/react-table'
@@ -34,7 +32,6 @@ import {
   createFilter,
   type Filter,
   type FilterFieldConfig,
-  type FilterI18nConfig,
   type FilterOption,
   type CustomRendererProps,
 } from '@/components/reui/filters'
@@ -48,16 +45,19 @@ import {
   type VpsFilterPreset,
 } from '@/components/vps-filters'
 import { RU_DATE_SELECTOR_I18N } from '@/lib/date-selector-i18n'
-import { vpsStatusLabel, tariffTypeLabel, environmentLabel } from '@/lib/format'
+import { vpsStatusLabel, tariffTypeLabel, environmentLabel, localDateKey } from '@/lib/format'
 import { CountryFlag } from '@/components/country-flag'
 import type { Provider, ProviderAccount, Vps } from '@/types/entities'
 
 interface VpsFiltersToolbarProps {
+  expiryTabs?: React.ReactNode
+  expiryDates?: { label: string; value: string }[]
   filters: VpsFiltersState
   onChange: (next: VpsFiltersState) => void
   providers: Provider[]
   providerAccounts: ProviderAccount[]
   vps: Vps[]
+  statusCandidates: Vps[]
   countryOptions: { value: string; label: string; code?: string }[]
   cityOptions: { value: string; label: string }[]
   projectNameOptions: string[]
@@ -72,15 +72,15 @@ function toDateSelectorValue(values: string[], operator: string): DateSelectorVa
   return {
     period: 'day',
     operator: (operator as DateSelectorFilterType) || 'before',
-    startDate: values[0] ? new Date(values[0]) : undefined,
-    endDate: values[1] ? new Date(values[1]) : undefined,
+    startDate: values[0] ? new Date(values[0] + 'T00:00:00') : undefined,
+    endDate: values[1] ? new Date(values[1] + 'T00:00:00') : undefined,
   }
 }
 
 function fromDateSelectorValue(value: DateSelectorValue): string[] {
   const out: string[] = []
-  if (value.startDate) out.push(value.startDate.toISOString().slice(0, 10))
-  if (value.endDate) out.push(value.endDate.toISOString().slice(0, 10))
+  if (value.startDate) out.push(localDateKey(value.startDate))
+  if (value.endDate) out.push(localDateKey(value.endDate))
   return out
 }
 
@@ -107,70 +107,6 @@ function renderMinNumberField(
       </NumberField>
     </div>
   )
-}
-
-const RU_I18N: FilterI18nConfig = {
-  addFilter: 'Фильтр',
-  searchFields: 'Поиск поля…',
-  noFieldsFound: 'Поля не найдены.',
-  noResultsFound: 'Нет вариантов',
-  select: 'Выбрать…',
-  true: 'Да',
-  false: 'Нет',
-  min: 'Мин',
-  max: 'Макс',
-  to: 'до',
-  typeAndPressEnter: 'Введите и нажмите Enter',
-  selected: 'выбрано',
-  selectedCount: 'выбрано',
-  percent: '%',
-  defaultCurrency: '₽',
-  defaultColor: '#000000',
-  addFilterTitle: 'Добавить фильтр',
-  operators: {
-    is: '=',
-    isNot: '≠',
-    isAnyOf: 'любое из',
-    isNotAnyOf: 'не любое из',
-    includesAll: 'включает все',
-    excludesAll: 'исключает все',
-    before: 'до',
-    after: 'после',
-    between: 'между',
-    notBetween: 'не между',
-    contains: 'содержит',
-    notContains: 'не содержит',
-    startsWith: 'начинается с',
-    endsWith: 'заканчивается на',
-    isExactly: 'точно',
-    equals: '=',
-    notEquals: '≠',
-    greaterThan: '>',
-    lessThan: '<',
-    overlaps: 'пересекается',
-    includes: 'включает',
-    excludes: 'исключает',
-    includesAllOf: 'включает все из',
-    includesAnyOf: 'включает любое из',
-    empty: 'пусто',
-    notEmpty: 'не пусто',
-  },
-  placeholders: {
-    enterField: (t) => `Введите ${t}…`,
-    selectField: 'Выбрать…',
-    searchField: (n) => `Поиск: ${n.toLowerCase()}…`,
-    enterKey: 'Введите ключ…',
-    enterValue: 'Введите значение…',
-  },
-  helpers: {
-    formatOperator: (op) => op.replace(/_/g, ' '),
-  },
-  validation: {
-    invalidEmail: 'Некорректный email',
-    invalidUrl: 'Некорректный URL',
-    invalidTel: 'Некорректный телефон',
-    invalid: 'Некорректный формат',
-  },
 }
 
 /** Конвертация VpsFiltersState → Filter[] для ReUI Filters. */
@@ -234,11 +170,14 @@ function filtersToState(filters: Filter[], base: VpsFiltersState): VpsFiltersSta
 }
 
 export function VpsFiltersToolbar({
+  expiryTabs,
+  expiryDates,
   filters,
   onChange,
   providers,
   providerAccounts,
   vps,
+  statusCandidates,
   countryOptions,
   cityOptions,
   projectNameOptions,
@@ -250,7 +189,10 @@ export function VpsFiltersToolbar({
 }: VpsFiltersToolbarProps) {
   const [presets, setPresets] = useState<VpsFilterPreset[]>(() => loadFilterPresets())
 
-  const reuiFilters = useMemo<(Filter<string> | Filter<number>)[]>(() => stateToFilters(filters), [filters])
+  // ReUI keeps the open editor and its focus by filter ID, including empty drafts.
+  const [draft, setDraft] = useState<{ state: VpsFiltersState; items: Filter[] }>()
+  const reuiFilters = useMemo(() => draft?.state === filters ? draft.items :
+    stateToFilters(filters).filter(f => f.field !== 'status' || filters.status.length > 1), [filters, draft])
 
   const fields = useMemo<(FilterFieldConfig<string> | FilterFieldConfig<number>)[]>(() => {
     const count = (pred: (v: Vps) => boolean) => vps.filter(pred).length
@@ -338,7 +280,11 @@ export function VpsFiltersToolbar({
           <div className="p-2">
             <DateSelector
               value={toDateSelectorValue(values, operator)}
-              onChange={(v) => onCh(fromDateSelectorValue(v))}
+              onChange={v => {
+                // DateSelector передаёт и исходную дату при синхронизации с фильтром.
+                const next = fromDateSelectorValue(v)
+                if (values.length !== next.length || next.some((day, i) => day !== values[i])) onCh(next)
+              }}
               allowRange={operator === 'between'}
               presetMode={operator as DateSelectorFilterType}
               i18n={RU_DATE_SELECTOR_I18N}
@@ -379,161 +325,23 @@ export function VpsFiltersToolbar({
   }, [providers, providerAccounts, vps, countryOptions, cityOptions, projectNameOptions])
 
   const handleFiltersChange = (next: Filter[]) => {
-    onChange(filtersToState(next, filters))
+    const state = filtersToState(next, filters)
+    if (!reuiFilters.some(f => f.field === 'status') && !next.some(f => f.field === 'status')) state.status = filters.status
+    setDraft({ state, items: next })
+    onChange(state)
   }
 
-  const chips = useMemo((): FilterChip[] => {
-    const out: FilterChip[] = []
-    const providerById = new Map(providers.map((p) => [p.id, p.name]))
-    const accountById = new Map(providerAccounts.map((a) => [a.id, a.name]))
-
-    if (filters.search) {
-      out.push({
-        id: 'search',
-        label: `Поиск: ${filters.search}`,
-        onRemove: () => onChange({ ...filters, search: '' }),
-      })
+  const advanced = fields.filter(field => !expiryTabs || field.key !== 'status').map(field => {
+    if (field.key === 'paidUntil' && expiryDates && (!filters.paidUntilStart || filters.paidUntilOperator === 'is')) {
+      return { key: 'paidUntil', label: 'Срок', type: 'select' as const, defaultOperator: 'is',
+        operators: [{ value: 'is', label: '=' }], options: expiryDates }
     }
-    if (filters.providerId.length) {
-      const names = filters.providerId.map((id) => providerById.get(id) ?? id).join(', ')
-      out.push({
-        id: 'providerId',
-        label: `Хостер: ${names}`,
-        onRemove: () => onChange({ ...filters, providerId: [] }),
-      })
-    }
-    if (filters.providerAccountId.length) {
-      const names = filters.providerAccountId.map((id) => accountById.get(id) ?? id).join(', ')
-      out.push({
-        id: 'providerAccountId',
-        label: `Аккаунт: ${names}`,
-        onRemove: () => onChange({ ...filters, providerAccountId: [] }),
-      })
-    }
-    if (filters.country.length) {
-      out.push({
-        id: 'country',
-        label: `Страна: ${filters.country.join(', ')}`,
-        onRemove: () => onChange({ ...filters, country: [] }),
-      })
-    }
-    if (filters.city.length) {
-      out.push({
-        id: 'city',
-        label: `Город: ${filters.city.join(', ')}`,
-        onRemove: () => onChange({ ...filters, city: [] }),
-      })
-    }
-    if (filters.datacenter) {
-      out.push({
-        id: 'datacenter',
-        label: `ДЦ: ${filters.datacenter}`,
-        onRemove: () => onChange({ ...filters, datacenter: '' }),
-      })
-    }
-    if (filters.status.length) {
-      out.push({
-        id: 'status',
-        label: `Статус: ${filters.status.map(vpsStatusLabel).join(', ')}`,
-        onRemove: () => onChange({ ...filters, status: [] }),
-      })
-    }
-    if (filters.environment.length) {
-      out.push({
-        id: 'environment',
-        label: `Окружение: ${filters.environment.map(environmentLabel).join(', ')}`,
-        onRemove: () => onChange({ ...filters, environment: [] }),
-      })
-    }
-    if (filters.tariffType.length) {
-      out.push({
-        id: 'tariffType',
-        label: `Тариф: ${filters.tariffType.map(tariffTypeLabel).join(', ')}`,
-        onRemove: () => onChange({ ...filters, tariffType: [] }),
-      })
-    }
-    if (filters.monitoring.length) {
-      out.push({
-        id: 'monitoring',
-        label: `Мониторинг: ${filters.monitoring.join(', ')}`,
-        onRemove: () => onChange({ ...filters, monitoring: [] }),
-      })
-    }
-    if (filters.backup.length) {
-      out.push({
-        id: 'backup',
-        label: `Бэкап: ${filters.backup.join(', ')}`,
-        onRemove: () => onChange({ ...filters, backup: [] }),
-      })
-    }
-    if (filters.project.length) {
-      out.push({
-        id: 'project',
-        label: `Проект: ${filters.project.map((p) => (p === '__none__' ? 'Без проекта' : p)).join(', ')}`,
-        onRemove: () => onChange({ ...filters, project: [] }),
-      })
-    }
-    if (filters.minVcpu != null) {
-      out.push({
-        id: 'minVcpu',
-        label: `vCPU ≥ ${filters.minVcpu}`,
-        onRemove: () => onChange({ ...filters, minVcpu: null }),
-      })
-    }
-    if (filters.minRamGb != null) {
-      out.push({
-        id: 'minRamGb',
-        label: `RAM ≥ ${filters.minRamGb} GB`,
-        onRemove: () => onChange({ ...filters, minRamGb: null }),
-      })
-    }
-    if (filters.minDiskGb != null) {
-      out.push({
-        id: 'minDiskGb',
-        label: `Disk ≥ ${filters.minDiskGb} GB`,
-        onRemove: () => onChange({ ...filters, minDiskGb: null }),
-      })
-    }
-    if (filters.paidUntilStart) {
-      const op = filters.paidUntilOperator ?? 'before'
-      const start = new Date(filters.paidUntilStart).toLocaleDateString('ru-RU')
-      const end = filters.paidUntilEnd
-        ? new Date(filters.paidUntilEnd).toLocaleDateString('ru-RU')
-        : null
-      const label =
-        op === 'between' && end
-          ? `Оплачено до: ${start} — ${end}`
-          : `Оплачено до ${op === 'after' ? 'после' : op === 'is' ? '' : ''} ${start}`
-      out.push({
-        id: 'paidUntil',
-        label: label.trim(),
-        onRemove: () =>
-          onChange({
-            ...filters,
-            paidUntilOperator: null,
-            paidUntilStart: null,
-            paidUntilEnd: null,
-          }),
-      })
-    }
-    if (filters.groupByProject) {
-      out.push({
-        id: 'groupByProject',
-        label: 'Группировка по проекту',
-        onRemove: () => onChange({ ...filters, groupByProject: false }),
-      })
-    }
-    if (filters.tableCompact) {
-      out.push({
-        id: 'tableCompact',
-        label: 'Компактная таблица',
-        onRemove: () => onChange({ ...filters, tableCompact: false }),
-      })
-    }
-    return out
-  }, [filters, onChange, providers, providerAccounts])
-
-  const hasActive = hasActiveVpsFilters(filters)
+    if (field.type === 'multiselect') return { ...field, operators: [{ value: 'is_any_of', label: 'любое из' }] }
+    if (field.key === 'datacenter') return { ...field, operators: [{ value: 'contains', label: 'содержит' }] }
+    return field
+  })
+  const hasActive = hasActiveVpsFilters({ ...filters, search: '', tableCompact: false, groupByProject: false,
+    status: filters.status.length === 1 ? [] : filters.status })
 
   const savePreset = () => {
     const name = window.prompt('Имя пресета фильтров', `Пресет ${presets.length + 1}`)
@@ -544,7 +352,7 @@ export function VpsFiltersToolbar({
   }
 
   const applyPreset = (preset: VpsFilterPreset) => {
-    onChange({ ...buildDefaultVpsFilters(), ...preset.filters })
+    onChange({ ...buildDefaultVpsFilters(), ...preset.filters, ...(expiryTabs ? { status: [] } : {}) })
   }
 
   const deletePreset = (name: string) => {
@@ -553,133 +361,103 @@ export function VpsFiltersToolbar({
     saveFilterPresets(next)
   }
 
-  const reset = () => onChange(buildDefaultVpsFilters())
+  const reset = () => onChange({ ...buildDefaultVpsFilters(), groupByProject: filters.groupByProject, tableCompact: filters.tableCompact })
 
   return (
     <ListFiltersBar
+      tabs={expiryTabs ??
+        <CountedLineTabs
+          listClassName="list-status-tabs"
+          className="table-status"
+          tabs={[
+            { id: 'all', label: 'Все', count: statusCandidates.length },
+            { id: 'active', label: 'Активные', count: statusCandidates.filter((v) => v.status === 'active').length },
+            { id: 'paused', label: 'На паузе', count: statusCandidates.filter((v) => v.status === 'paused').length },
+            { id: 'archived', label: 'Архив', count: statusCandidates.filter((v) => v.status === 'archived').length },
+          ]}
+          value={filters.status.join(',') || 'all'}
+          onValueChange={(id) => onChange({ ...filters, status: id === 'all' ? [] : [id] })}
+        />
+      }
       search={{
-        value: filters.search,
-        onChange: (search) => onChange({ ...filters, search }),
-        placeholder: 'Поиск: IP, DNS, проект, назначение, ОС',
         name: 'vps-inventory-search',
+        placeholder: 'Имя, IP, проект…',
+        value: filters.search,
+        onChange: search => onChange({ ...filters, search }),
       }}
       controls={
         <>
           <Filters
+            className="contents"
             filters={reuiFilters as unknown as Filter[]}
-            fields={fields as unknown as FilterFieldConfig[]}
+            fields={advanced as unknown as FilterFieldConfig[]}
             onChange={handleFiltersChange}
-            i18n={RU_I18N}
+            i18n={RU_FILTER_I18N}
             size="sm"
             allowMultiple={false}
-            trigger={
-              <Button variant="outline" size="sm">
-                <PlusIcon data-icon="inline-start" />
-                Фильтр
-              </Button>
-            }
+            trigger={<FilterButton />}
           />
 
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button variant="ghost" size="sm">
-                  <SlidersHorizontalIcon data-icon="inline-start" />
-                  Вид
+          <InventoryView compact={filters.tableCompact}
+            onCompact={tableCompact => onChange({ ...filters, tableCompact })}
+            options={columnVisibilityOptions ?? []} visibility={columnVisibility ?? {}}
+            onVisibility={(id, value) => onColumnVisibilityChange?.(id, value)}
+            extra={<label className="flex items-center gap-2">
+              <Checkbox checked={filters.groupByProject}
+                onCheckedChange={v => onChange({ ...filters, groupByProject: !!v })} />
+              <span className="text-sm">Группировать по проекту</span>
+            </label>}
+          >
+            <Separator />
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs text-muted-foreground">Пресеты</Label>
+                <Button variant="ghost" size="sm" onClick={savePreset} className="h-7 px-2">
+                  <SaveIcon className="size-3.5" />
+                  Сохранить
                 </Button>
-              }
-            />
-            <PopoverContent align="end" className="w-64 p-3">
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-2">
-                  <Label className="text-xs text-muted-foreground">Отображение</Label>
-                  <label className="flex items-center gap-2">
-                    <Checkbox
-                      checked={filters.groupByProject}
-                      onCheckedChange={(v) => onChange({ ...filters, groupByProject: Boolean(v) })}
-                    />
-                    <span className="text-sm">Группировать по проекту</span>
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <Checkbox
-                      checked={filters.tableCompact}
-                      onCheckedChange={(v) => onChange({ ...filters, tableCompact: Boolean(v) })}
-                    />
-                    <span className="text-sm">Компактная таблица</span>
-                  </label>
-                </div>
-
-                {columnVisibilityOptions && columnVisibilityOptions.length > 0 && onColumnVisibilityChange ? (
-                  <>
-                    <Separator />
-                    <div className="flex max-h-48 flex-col gap-2 overflow-y-auto">
-                      <Label className="text-xs text-muted-foreground">Колонки</Label>
-                      {columnVisibilityOptions.map((col) => (
-                        <label key={col.id} className="flex items-center gap-2">
-                          <Checkbox
-                            checked={columnVisibility?.[col.id] !== false}
-                            onCheckedChange={(v) => onColumnVisibilityChange(col.id, Boolean(v))}
-                          />
-                          <span className="text-sm">{col.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-
-                <Separator />
-
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs text-muted-foreground">Пресеты</Label>
-                    <Button variant="ghost" size="sm" onClick={savePreset} className="h-7 px-2">
-                      <SaveIcon className="size-3.5" />
-                      Сохранить
-                    </Button>
-                  </div>
-                  {presets.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">Нет сохранённых пресетов</p>
-                  ) : (
-                    <div className="flex flex-col gap-1">
-                      {presets.map((p) => (
-                        <div
-                          key={p.name}
-                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-accent"
-                        >
+              </div>
+              {presets.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Нет сохранённых пресетов</p>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  {presets.map((p) => (
+                    <div
+                      key={p.name}
+                      className="flex items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-accent"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => applyPreset(p)}
+                        className="flex-1 truncate text-start text-sm"
+                      >
+                        {p.name}
+                      </button>
+                      <ConfirmDialog
+                        title="Удалить пресет?"
+                        description={`Пресет «${p.name}» будет удалён без возможности восстановления.`}
+                        confirmLabel="Удалить"
+                        destructive
+                        onConfirm={() => deletePreset(p.name)}
+                        trigger={
                           <button
                             type="button"
-                            onClick={() => applyPreset(p)}
-                            className="flex-1 truncate text-start text-sm"
+                            aria-label={`Удалить пресет ${p.name}`}
+                            className="text-muted-foreground hover:text-foreground"
                           >
-                            {p.name}
+                            <Trash2Icon className="size-3.5" />
                           </button>
-                          <ConfirmDialog
-                            title="Удалить пресет?"
-                            description={`Пресет «${p.name}» будет удалён без возможности восстановления.`}
-                            confirmLabel="Удалить"
-                            destructive
-                            onConfirm={() => deletePreset(p.name)}
-                            trigger={
-                              <button
-                                type="button"
-                                aria-label={`Удалить пресет ${p.name}`}
-                                className="text-muted-foreground hover:text-foreground"
-                              >
-                                <Trash2Icon className="size-3.5" />
-                              </button>
-                            }
-                          />
-                        </div>
-                      ))}
+                        }
+                      />
                     </div>
-                  )}
+                  ))}
                 </div>
-              </div>
-            </PopoverContent>
-          </Popover>
+              )}
+            </div>
+          </InventoryView>
         </>
       }
-      chips={chips}
       shown={shownCount}
       total={totalCount}
       showReset={hasActive}
@@ -688,5 +466,4 @@ export function VpsFiltersToolbar({
   )
 }
 
-// Обратная совместимость — не используется напрямую, но экспортируем
 export { stateToActiveFilters }

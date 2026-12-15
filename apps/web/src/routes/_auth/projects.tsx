@@ -1,11 +1,14 @@
+import { DataHint } from '@/components/data-hint'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import {
   PlusIcon,
-  FolderKanbanIcon,
+  FolderIcon,
   ServerIcon,
-  TrendingUpIcon,
+  CpuIcon,
+  HardDriveIcon,
+  CoinsIcon,
   BarChart3Icon,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -16,20 +19,16 @@ import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import type { DataGridColumn } from '@/components/data-grid-types'
 import { CrudListPage } from '@/components/crud-list-page'
 import { RowActions } from '@/components/row-actions'
-import { KpiStatGrid } from '@/components/reui-kit'
-import { ProjectFiltersToolbar } from '@/components/project-filters-toolbar'
-import {
-  applyProjectFilters,
-  buildDefaultProjectFilters,
-  hasActiveProjectFilters,
-  type ProjectFiltersState,
-} from '@/components/project-filters'
-import { Button } from '@cfdm/ui/components/button'
-import { Badge } from '@/components/reui/badge'
+import { SectionHeading } from '@/components/section-heading'
+import { CountedLineTabs } from '@/components/counted-line-tabs'
+import { ProjectBudgets } from '@/components/domain/project-budgets'
+import '@/styles/projects.css'
 import { ProjectColorDot } from '@/components/project-color-dot'
+import { Button } from '@cfdm/ui/components/button'
 import { ProjectEditSheet, projectFormDefaults } from '@/components/domain/project-edit-sheet'
 import type { ProjectFormValues } from '@/lib/schemas'
-import { formatCurrency } from '@/lib/format'
+import { formatCurrency, toIsoCurrency } from '@/lib/format'
+import { useSpaceId } from '@/lib/space'
 import {
   buildProjectRows,
   projectsOverview,
@@ -37,19 +36,24 @@ import {
 } from '@/lib/project-analytics'
 
 export const Route = createFileRoute('/_auth/projects')({
+  validateSearch: (search): { view?: 'budgets' } => search.view === 'budgets' ? { view: 'budgets' } : {},
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(snapshotQueryOptions()),
   component: ProjectsPage,
 })
 
+const percent = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 })
+
 function ProjectsPage() {
   const navigate = useNavigate()
+  const { view } = Route.useSearch()
+  const { spaceId } = useSpaceId()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions(spaceId))
+  const budgetSpace = snapshot?.spaceId ?? spaceId ?? 'space-main'
   const settings = snapshot?.settings?.[0]
-  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl, spaceId))
   const [open, setOpen] = useState(false)
-  const [filters, setFilters] = useState<ProjectFiltersState>(buildDefaultProjectFilters())
   const [formDefaults, setFormDefaults] = useState<ProjectFormValues>(projectFormDefaults())
 
   const analyticsCtx = useMemo(
@@ -95,19 +99,17 @@ function ProjectsPage() {
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
   })
 
-  const allRows = useMemo(
+  const rows = useMemo(
     () => (snapshot ? buildProjectRows(snapshot, analyticsCtx) : []),
     [snapshot, analyticsCtx],
   )
-
-  const rows = useMemo(() => applyProjectFilters(allRows, filters), [allRows, filters])
 
   const overview = useMemo(
     () => (snapshot ? projectsOverview(snapshot, analyticsCtx) : null),
     [snapshot, analyticsCtx],
   )
 
-  const baseCurrency = (settings?.baseCurrency ?? 'RUB').toUpperCase()
+  const baseCurrency = toIsoCurrency(settings?.baseCurrency || 'RUB')
 
   const openCreate = () => {
     setFormDefaults(projectFormDefaults())
@@ -130,57 +132,76 @@ function ProjectsPage() {
     {
       key: 'name',
       header: 'Проект',
-      icon: FolderKanbanIcon,
+      icon: FolderIcon,
+      size: 252,
       cell: (row) => (
-        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-          <ProjectColorDot color={row.color} />
-          <Button
-            variant="link"
-            className="h-auto p-0 font-medium"
-            render={<Link to="/projects/$projectId" params={{ projectId: row.id }} />}
-          >
-            {row.name}
-          </Button>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ProjectColorDot color={row.color || 'var(--muted-foreground)'} />
+          <div className="min-w-0">
+            <Link to="/projects/$projectId" params={{ projectId: row.id }} onClick={e => e.stopPropagation()}
+              className="block truncate font-semibold hover:underline">{row.name}</Link>
+            {row.notes?.trim() && <DataHint tip={row.notes}><div className="truncate text-xs text-muted-foreground">{row.notes}</div></DataHint>}
+          </div>
         </div>
       ),
     },
     {
       key: 'vps',
-      header: 'VPS',
-      headerClassName: 'text-right',
-      className: 'text-right tabular-nums',
-      sortValue: (row) => row.vpsTotal,
-      cell: (row) => (
-        <Badge variant="secondary" size="sm" radius="full">
-          {row.vpsActive}/{row.vpsTotal}
-        </Badge>
-      ),
-    },
-    {
-      key: 'burn',
-      header: 'Расход/мес',
-      headerClassName: 'text-right',
-      className: 'text-right tabular-nums',
-      sortValue: (row) => row.monthlyBurn,
-      cell: (row) => formatCurrency(row.monthlyBurn, baseCurrency),
+      header: 'Активные VPS',
+      icon: ServerIcon,
+      size: 136,
+      sortValue: (row) => row.vpsActive,
+      cell: (row) => <span className="project-active" data-active={row.vpsActive > 0}>
+        {row.vpsActive} <span className="text-muted-foreground">из {row.vpsTotal}</span>
+      </span>,
     },
     {
       key: 'resources',
-      header: 'Ресурсы',
-      className: 'text-muted-foreground text-sm tabular-nums',
+      header: 'CPU и память',
+      icon: CpuIcon,
+      size: 144,
+      className: 'tabular-nums',
       sortValue: (row) => row.vcpu,
-      cell: (row) => `${row.vcpu} vCPU · ${row.ramGb} GB · ${row.diskGb} GB`,
+      cell: (row) => <>{row.vcpu} vCPU <span className="text-muted-foreground">· {row.ramGb} ГБ</span></>,
     },
     {
-      key: 'notes',
-      header: 'Заметки',
-      className: 'max-w-48 truncate text-muted-foreground',
-      cell: (row) => row.notes?.trim() || '—',
+      key: 'diskGb',
+      header: 'Диск',
+      icon: HardDriveIcon,
+      size: 93,
+      className: 'tabular-nums',
+      cell: (row) => row.diskGb + ' ГБ',
+    },
+    {
+      key: 'burn',
+      header: 'Расход в месяц',
+      icon: CoinsIcon,
+      size: 185,
+      headerClassName: 'text-right [&>div]:justify-end',
+      className: 'text-right',
+      sortValue: (row) => row.monthlyBurn,
+      cell: (row) => {
+        const total = overview?.monthlyBurnInProjects ?? 0
+        const share = total > 0 ? row.monthlyBurn / total : 0
+        return (
+          <DataHint tip={row.name + ' · ' + percent.format(share) + ' от ' + formatCurrency(total, baseCurrency) + ' в месяц'}>
+            <div className="project-spend" tabIndex={0}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <span className="text-muted-foreground text-xs">{percent.format(share)}</span>
+                <b className="ml-auto font-medium">{formatCurrency(row.monthlyBurn, baseCurrency)}</b>
+              </div>
+              <div aria-hidden><span style={{ width: share * 100 + '%', backgroundColor: row.color || 'var(--primary)' }} /></div>
+            </div>
+          </DataHint>
+        )
+      },
     },
     {
       key: 'actions',
+      size: 48,
       header: '',
       sortable: false,
+      enableHiding: false,
       className: 'w-12 text-right',
       cell: (row) => (
         <div onClick={(e) => e.stopPropagation()}>
@@ -204,16 +225,31 @@ function ProjectsPage() {
   return (
     <CrudListPage
       title="Проекты"
+      heading={
+        <SectionHeading kind="projects" title={view === 'budgets' ? 'Бюджеты проектов' : 'Проекты'}
+          meta={overview && <>
+            <span>Проектов <b>{overview.projectCount}</b></span>
+            <span>Активных VPS <b>{overview.activeInProjects} из {overview.vpsInProjects}</b></span>
+            {overview.vpsUnassigned > 0 && <span>Без проекта <b>{overview.vpsUnassigned}</b></span>}
+            <span>По тарифам в месяц <b>{formatCurrency(overview.monthlyBurnInProjects, baseCurrency)}</b></span>
+          </>}
+          tools={<CountedLineTabs listClassName="list-status-tabs"
+            value={view ?? 'projects'}
+            tabs={[{ id: 'projects', label: 'Проекты' }, { id: 'budgets', label: 'Бюджеты' }]}
+            onValueChange={tab => void navigate({ to: '/projects', search: tab === 'budgets' ? { view: 'budgets' } : {} })}
+          />}
+        />
+      }
       description="Группировка VPS, расходы и ресурсы по проектам"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" render={<Link to="/reports" />}>
             <BarChart3Icon data-icon="inline-start" />
-            Отчёты
+            <span className="action-label">Отчёты</span>
           </Button>
           <Button onClick={openCreate}>
             <PlusIcon data-icon="inline-start" />
-            Добавить
+            <span className="action-label">Добавить проект</span>
           </Button>
         </div>
       }
@@ -222,7 +258,7 @@ function ProjectsPage() {
       isError={isError}
       error={error}
       onRetry={() => refetch()}
-      empty={allRows.length === 0}
+      empty={rows.length === 0}
       emptyTitle="Проектов нет"
       emptyDescription="Создайте проект или назначьте его при редактировании VPS"
       emptyAction={
@@ -241,72 +277,34 @@ function ProjectsPage() {
         />
       }
     >
-      {() => (
-        <div className="flex flex-col gap-4">
-          {overview ? (
-            <KpiStatGrid
-              items={[
-                {
-                  label: 'Проектов',
-                  value: overview.projectCount,
-                  icon: <FolderKanbanIcon className="size-4" />,
-                },
-                {
-                  label: 'VPS в проектах',
-                  value: overview.vpsInProjects,
-                  icon: <ServerIcon className="size-4" />,
-                  hint:
-                    overview.vpsUnassigned > 0
-                      ? `${overview.vpsUnassigned} без проекта`
-                      : undefined,
-                },
-                {
-                  label: 'Расход/мес',
-                  value: formatCurrency(overview.monthlyBurnInProjects, baseCurrency),
-                  icon: <TrendingUpIcon className="size-4" />,
-                  hint: `в ${baseCurrency}`,
-                },
-                {
-                  label: 'Активных VPS',
-                  value: overview.activeInProjects,
-                  icon: <ServerIcon className="size-4" />,
-                  hint: 'в проектах',
-                },
-              ]}
-            />
-          ) : null}
-          {/* Пустой результат фильтра рисует сама рамка: поиск остаётся в шапке, чтобы его поправить. */}
-          <ResourcePage
-            title="Проекты"
-            description="Клик открывает проект"
-            toolbarExtra={
-              <ProjectFiltersToolbar
-                filters={filters}
-                onChange={setFilters}
-                shownCount={rows.length}
-                totalCount={allRows.length}
-              />
-            }
-            columns={columnDefFromDataGrid(columns)}
-            data={rows}
-            getRowId={(r) => r.id}
-            emptyTitle={hasActiveProjectFilters(filters) ? 'Ничего не найдено' : 'Нет проектов'}
-            emptyDescription={hasActiveProjectFilters(filters) ? 'Измените фильтры или сбросьте их' : undefined}
-            emptyAction={
-              hasActiveProjectFilters(filters) ? (
-                <Button variant="outline" onClick={() => setFilters(buildDefaultProjectFilters())}>
-                  Сбросить фильтры
-                </Button>
-              ) : undefined
-            }
-            onRowClick={(row) =>
-              void navigate({
-                to: '/projects/$projectId',
-                params: { projectId: row.id },
-              })
-            }
-          />
-        </div>
+      {() => view === 'budgets' ? (
+        <ProjectBudgets key={[budgetSpace, baseCurrency].join(':')} projects={rows} spaceId={budgetSpace} currency={baseCurrency} />
+      ) : (
+        <ResourcePage<ProjectRow>
+          inventory={{
+            placeholder: 'Название или заметки',
+            search: row => [row.name, row.notes],
+            segments: [
+              { label: 'С VPS', test: row => row.vpsTotal > 0 },
+              { label: 'Без VPS', test: row => row.vpsTotal === 0 },
+            ],
+            facets: [
+              { label: 'Проект', value: row => row.name },
+              { label: 'Активные VPS', value: row => String(row.vpsActive) },
+              { label: 'vCPU', value: row => String(row.vcpu) },
+              { label: 'Память', value: row => row.ramGb + ' ГБ' },
+            ],
+          }}
+          columns={columnDefFromDataGrid(columns)}
+          data={rows}
+          getRowId={(r) => r.id}
+          onRowClick={(row) =>
+            void navigate({
+              to: '/projects/$projectId',
+              params: { projectId: row.id },
+            })
+          }
+        />
       )}
     </CrudListPage>
   )

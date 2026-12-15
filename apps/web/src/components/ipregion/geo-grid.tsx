@@ -1,9 +1,10 @@
-import { useMemo, type ReactNode } from 'react'
-import { Link } from '@tanstack/react-router'
-import { GlobeIcon, ServerIcon } from 'lucide-react'
+import { DataHint } from '@/components/data-hint'
+import { useMemo } from 'react'
+import { ProbeIdentity, probeGroup, type ProbeGridProps } from '@/components/censorcheck/probe-layout'
+import { ChartNoAxesColumnIcon, GlobeIcon, ServerIcon } from 'lucide-react'
 
 import type { DataGridColumn } from '@/components/data-grid-types'
-import { dataGridCellStack, dataGridCellWithIcon } from '@/components/data-grid-cells'
+import { dataGridCellStack } from '@/components/data-grid-cells'
 import { columnDefFromDataGrid, FrameDataGrid } from '@/components/reui-kit'
 import { CountryFlag } from '@/components/country-flag'
 import { Progress } from '@cfdm/ui/components/progress'
@@ -17,7 +18,7 @@ import {
 } from './geo-filters'
 import { CountryMatrixCell } from './country-matrix-cell'
 import { resolveServiceIcon, ServiceGlyph } from './service-icons'
-import { runHosterLabel, type IpregionRunDto } from './types'
+import type { IpregionRunDto } from './types'
 
 /** DNA data-grid-base-4: auto width + H-scroll + pin start. Preview: https://reui.io/preview/base/data-grid-base-4 */
 export const GEO_MATRIX_GRID = {
@@ -25,84 +26,68 @@ export const GEO_MATRIX_GRID = {
   horizontalScroll: true,
 }
 
-const MATRIX_CELL = 'w-16 min-w-16 px-1 text-center'
+const MATRIX_CELL = 'probe-result w-16 min-w-16'
 
 function vpsIdentityColumn(): DataGridColumn<IpregionRunDto> {
   return {
     key: 'vps',
     header: 'VPS / IP',
     headerTitle: 'VPS / IP',
+    headerClassName: 'probe-identity',
+    className: 'probe-identity',
     icon: ServerIcon,
     enableHiding: false,
     enablePinning: true,
     size: 240,
     minSize: 200,
     sortValue: (row) => row.vps?.dns || row.probePublicIp,
-    cell: (row) => {
-      const title = row.vps?.dns || row.probePublicIp
-      const ip = row.probePublicIp
-      const hoster = runHosterLabel(row)
-      const secondary = hoster ? `${ip} · ${hoster}` : ip
-      const link = row.matchedVpsId ? (
-        <Link
-          to="/vps/$vpsId"
-          params={{ vpsId: row.matchedVpsId }}
-          className="hover:text-primary font-medium"
-          onClick={(event) => event.stopPropagation()}
-        >
-          {title}
-        </Link>
-      ) : (
-        <span className="font-medium">Unknown VPS</span>
-      )
-      return dataGridCellWithIcon(
-        <CountryFlag country={row.vps?.country} className="size-5" />,
-        dataGridCellStack(link, secondary),
-      )
-    },
+    cell: (row) => <ProbeIdentity run={row} />,
   }
 }
 
 export function GeoVpsGrid({
   runs,
+  serviceKeys,
   onRowClick,
-  emptyAction,
-  toolbar,
-}: {
+  ...gridProps
+}: ProbeGridProps & {
   runs: IpregionRunDto[]
+  serviceKeys: Set<string>
   onRowClick: (run: IpregionRunDto) => void
-  emptyAction?: ReactNode
-  /** Фильтры и вид — в шапке рамки (MikrotikManager v2). */
-  toolbar?: ReactNode
 }) {
-  const serviceCols = useMemo(() => collectServiceColumns(runs), [runs])
+  const serviceCols = useMemo(() => collectServiceColumns(runs).filter(col => serviceKeys.has(col.key)), [runs, serviceKeys])
   const columns = useMemo((): DataGridColumn<IpregionRunDto>[] => {
     return [
       vpsIdentityColumn(),
       {
         key: 'consensus',
-        header: 'Страна',
-        size: 170,
-        minSize: 150,
+        header: 'Совпадение',
+        icon: ChartNoAxesColumnIcon,
+        className: 'probe-summary',
+        size: 128,
+        minSize: 90,
         sortValue: (row) => majorityCountry(row) ?? '',
         cell: (row) => {
           const { iso, same, total } = countryAgreement(row)
-          const pct = total ? Math.round((same / total) * 100) : 0
+          if (!total) return <span className="text-xs text-muted-foreground">Нет данных</span>
+          const pct = Math.round((same / total) * 100)
           return (
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="flex items-center gap-1.5 text-sm font-medium tabular-nums">
-                {iso ? <CountryFlag code={iso} /> : null}
-                {iso ?? '—'}
-                <span className="text-muted-foreground text-xs font-normal">
-                  {same}/{total}
+            <DataHint tip={`${iso || "—"} · ${same} из ${total} сервисов согласны (${pct} %)`}>
+              <div className="flex min-w-0 flex-col gap-1" tabIndex={0}>
+                <span className="flex items-center gap-1.5 text-sm font-medium tabular-nums">
+                  {iso ? <CountryFlag code={iso} /> : null}
+                  {iso ?? '—'}
+                  <span className="text-muted-foreground text-xs font-normal">
+                    {same}/{total}
+                  </span>
                 </span>
-              </span>
-              <Progress
-                value={pct}
-                aria-label={`Совпадает ${same} из ${total}`}
-                className={pct < 100 ? '**:data-[slot=progress-indicator]:bg-warning' : '**:data-[slot=progress-indicator]:bg-success'}
-              />
-            </div>
+                <Progress
+                  value={pct}
+                  aria-label={`Совпадает ${same} из ${total}`}
+                  className={pct < 100 ? '**:data-[slot=progress-indicator]:bg-warning' : '**:data-[slot=progress-indicator]:bg-success'}
+                />
+              </div>
+            </DataHint>
           )
         },
       },
@@ -129,29 +114,25 @@ export function GeoVpsGrid({
                 serviceLabel={svc.title}
                 vpsLabel={row.vps?.dns || row.probePublicIp}
                 checkedAt={row.createdAt}
+                onSelect={() => onRowClick(row)}
               />
             )
           },
         }),
       ),
     ]
-  }, [serviceCols])
+  }, [serviceCols, onRowClick])
 
   return (
     <FrameDataGrid
-      title="Страны по сервисам"
-      description="Какую страну видят GeoIP-базы и сервисы"
-      toolbar={toolbar}
+      {...gridProps}
+      className="probe-matrix"
       columns={columnDefFromDataGrid(columns)}
       data={runs}
       rowId={(row) => row.id}
       dense
-      pagination={runs.length > 10}
       pinLeftColumnIds={['vps']}
       {...GEO_MATRIX_GRID}
-      emptyTitle="Нет проверок"
-      emptyDescription="Запустите launcher на VPS, чтобы увидеть страны GeoIP."
-      emptyAction={emptyAction}
       onRowClick={onRowClick}
     />
   )
@@ -161,15 +142,11 @@ export function GeoServiceGrid({
   groups,
   runs,
   onProbeClick,
-  emptyAction,
-  toolbar,
-}: {
+  ...gridProps
+}: ProbeGridProps & {
   groups: GeoServiceRow[]
   runs: IpregionRunDto[]
   onProbeClick: (run: IpregionRunDto) => void
-  emptyAction?: ReactNode
-  /** Фильтры и вид — в шапке рамки (MikrotikManager v2). */
-  toolbar?: ReactNode
 }) {
   const probeCols = useMemo(() => collectProbeColumns(runs), [runs])
   const runById = useMemo(() => new Map(runs.map((row) => [row.id, row])), [runs])
@@ -180,23 +157,26 @@ export function GeoServiceGrid({
         key: 'service',
         header: 'Сервис',
         headerTitle: 'Сервис',
+        headerClassName: 'probe-identity',
+        className: 'probe-identity',
         icon: GlobeIcon,
         enableHiding: false,
         enablePinning: true,
         size: 180,
         minSize: 140,
         sortValue: (row) => row.serviceKey,
-        cell: (row) =>
-          dataGridCellWithIcon(
-            <ServiceGlyph serviceKey={row.serviceKey} />,
-            dataGridCellStack(row.serviceLabel, row.group),
-          ),
+        cell: (row) => (
+          <div className="probe-service flex items-center gap-2">
+            <ServiceGlyph serviceKey={row.serviceKey} />
+            {dataGridCellStack(row.serviceLabel, probeGroup(row.group), 'gap-0.5')}
+          </div>
+        ),
       },
       ...probeCols.map(
         (probe): DataGridColumn<GeoServiceRow> => ({
           key: `probe:${probe.key}`,
           header: probe.label,
-          headerTitle: probe.title,
+          icon: ServerIcon,
           className: MATRIX_CELL,
           headerClassName: MATRIX_CELL,
           size: 72,
@@ -211,6 +191,7 @@ export function GeoServiceGrid({
             const run = runById.get(probe.key)
             return (
               <CountryMatrixCell
+                expected={run ? majorityCountry(run) : undefined}
                 status={item?.status}
                 countryIpv4={item?.countryIpv4}
                 countryIpv6={item?.countryIpv6}
@@ -228,18 +209,14 @@ export function GeoServiceGrid({
 
   return (
     <FrameDataGrid
-      title="Страны по сервисам"
-      description="Какую страну видят GeoIP-базы и сервисы"
-      toolbar={toolbar}
+      {...gridProps}
+      className="probe-matrix"
       columns={columnDefFromDataGrid(columns)}
       data={groups}
       rowId={(row) => row.id}
       dense
-      pagination={groups.length > 10}
       pinLeftColumnIds={['service']}
       {...GEO_MATRIX_GRID}
-      emptyTitle="Нет сервисов"
-      emptyAction={emptyAction}
     />
   )
 }
