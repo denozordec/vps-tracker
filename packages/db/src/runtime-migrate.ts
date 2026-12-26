@@ -459,15 +459,9 @@ function ensureMainSpace(sqlite: Database.Database): void {
 
 function backfillSpaceIds(sqlite: Database.Database): void {
   for (const table of SPACE_BACKFILL_TABLES) {
-    try {
-      sqlite
-        .prepare(
-          `UPDATE ${table} SET spaceId = ? WHERE spaceId IS NULL OR spaceId = ''`,
-        )
-        .run(MAIN_SPACE_ID)
-    } catch {
-      /* table may not exist yet */
-    }
+    sqlite
+      .prepare(`UPDATE ${table} SET spaceId = ? WHERE spaceId IS NULL OR spaceId = ''`)
+      .run(MAIN_SPACE_ID)
   }
 }
 
@@ -524,33 +518,32 @@ function rebuildVpsDomainsBindingUnique(sqlite: Database.Database): void {
   }
 }
 
-let migrated = false
+let migrated = new WeakSet<Database.Database>()
 
 export function resetRuntimeMigrate(): void {
-  migrated = false
+  migrated = new WeakSet()
+}
+
+function addColumn(sqlite: Database.Database, sql: string): boolean {
+  try {
+    sqlite.exec(sql)
+    return true
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('duplicate column name:')) return false
+    throw error
+  }
 }
 
 export function ensureRuntimeSchema(sqlite: Database.Database): void {
-  if (migrated) return
+  if (migrated.has(sqlite)) return
   for (const sql of CORE_TABLE_MIGRATIONS) {
     sqlite.exec(sql)
   }
-  for (const sql of COLUMN_MIGRATIONS) {
-    try {
-      sqlite.exec(sql)
-    } catch {
-      /* column exists */
-    }
-  }
+  for (const sql of COLUMN_MIGRATIONS) addColumn(sqlite, sql)
   // Pre-provider-API DBs: columns appear empty, URLs still sit on accounts → move them once.
   let providerApiAdded = false
   for (const sql of PROVIDER_API_MIGRATIONS) {
-    try {
-      sqlite.exec(sql)
-      providerApiAdded = true
-    } catch {
-      /* column exists */
-    }
+    if (addColumn(sqlite, sql)) providerApiAdded = true
   }
   if (providerApiAdded) consolidateAllProviderApiSources(sqlite)
   rebuildVpsDomainsBindingUnique(sqlite)
@@ -577,5 +570,5 @@ export function ensureRuntimeSchema(sqlite: Database.Database): void {
     `UPDATE notification_state SET key = spaceId || '::' || key
      WHERE spaceId != '${MAIN_SPACE_ID}' AND instr(key, '::') = 0`,
   )
-  migrated = true
+  migrated.add(sqlite)
 }

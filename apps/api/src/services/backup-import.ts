@@ -1,41 +1,47 @@
-import { getDb, getSqlite, schema, consolidateAllProviderApiSources } from '@cfdm/db'
+import { getDb, getSqlite, schema, consolidateAllProviderApiSources, MAIN_SPACE_ID } from '@cfdm/db'
+import { InvalidBackupError } from './backup-full.js'
 
-export interface BackupPayload {
-  providers?: unknown[]
-  serverProjects?: unknown[]
-  providerAccounts?: unknown[]
-  settings?: unknown[] | unknown
-  vps?: unknown[]
-  payments?: unknown[]
-  balanceLedger?: unknown[]
-  activeTariffs?: unknown[]
-  tariffSyncOptions?: unknown[]
-  syncLog?: unknown[]
+const legacyFields = {
+  providers: ['id', 'name'],
+  serverProjects: ['id', 'name'],
+  providerAccounts: ['id', 'providerId', 'name'],
+  settings: ['id'],
+  vps: ['id'],
+  payments: ['id', 'type', 'date', 'amount'],
+  balanceLedger: ['id', 'type', 'date', 'amount'],
+  activeTariffs: ['id', 'providerId', 'providerAccountId', 'externalId'],
+  tariffSyncOptions: ['providerAccountId'],
+  syncLog: ['id', 'accountId', 'startedAt'],
 }
 
-function asObject(v: unknown): Record<string, unknown> {
-  return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
-}
-
-export function importJsonSnapshot(data: BackupPayload): void {
+export function importJsonSnapshot(payload: Record<string, unknown>): void {
+  const data = {} as Record<keyof typeof legacyFields, Record<string, unknown>[]>
+  for (const key of Object.keys(legacyFields) as (keyof typeof legacyFields)[]) {
+    const raw = payload[key]
+    const rows = key === 'settings' && !Array.isArray(raw) ? [raw] : raw
+    if (!Array.isArray(rows) || rows.some(row =>
+      !row || typeof row !== 'object' || Array.isArray(row)
+      || legacyFields[key].some(field => {
+        const value = row[field]
+        if (field === 'amount') return !['number', 'string'].includes(typeof value)
+          || !String(value).trim() || !Number.isFinite(Number(value))
+        return typeof value !== 'string' || !value.trim()
+      })
+    )) throw new InvalidBackupError(`Неверные данные ${key} в копии v1`)
+    data[key] = rows
+  }
   const db = getDb()
   const sqlite = getSqlite()
 
   sqlite.exec('BEGIN')
   try {
-    db.delete(schema.syncLog).run()
-    db.delete(schema.tariffSyncOptions).run()
-    db.delete(schema.activeTariffs).run()
-    db.delete(schema.balanceLedger).run()
-    db.delete(schema.payments).run()
-    db.delete(schema.vps).run()
-    db.delete(schema.providerAccounts).run()
-    db.delete(schema.serverProjects).run()
-    db.delete(schema.providers).run()
-    db.delete(schema.settings).run()
+    // У копий v1 только одно пространство. Остальные не входят в область восстановления.
+    for (const table of ['sync_log', 'tariff_sync_options', 'active_tariffs', 'balance_ledger',
+      'payments', 'vps', 'provider_accounts', 'server_projects', 'providers', 'settings']) {
+      sqlite.prepare(`DELETE FROM ${table} WHERE spaceId = ?`).run(MAIN_SPACE_ID)
+    }
 
-    for (const raw of Array.isArray(data.providers) ? data.providers : []) {
-      const p = asObject(raw)
+    for (const p of data.providers) {
       db.insert(schema.providers)
         .values({
           id: String(p.id ?? ''),
@@ -52,8 +58,7 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    for (const raw of Array.isArray(data.serverProjects) ? data.serverProjects : []) {
-      const sp = asObject(raw)
+    for (const sp of data.serverProjects) {
       db.insert(schema.serverProjects)
         .values({
           id: String(sp.id ?? ''),
@@ -66,8 +71,7 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    for (const raw of Array.isArray(data.providerAccounts) ? data.providerAccounts : []) {
-      const acc = asObject(raw)
+    for (const acc of data.providerAccounts) {
       const alertRaw = acc.balance_alert_below ?? acc.balanceAlertBelow
       const alertBelow =
         alertRaw != null && alertRaw !== '' && Number.isFinite(Number(alertRaw)) ? Number(alertRaw) : null
@@ -94,15 +98,9 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    consolidateAllProviderApiSources(sqlite)
+    consolidateAllProviderApiSources(sqlite, MAIN_SPACE_ID)
 
-    const settingsList = Array.isArray(data.settings)
-      ? data.settings
-      : data.settings
-        ? [data.settings]
-        : []
-    for (const raw of settingsList) {
-      const s = asObject(raw)
+    for (const s of data.settings) {
       let customFields = s.customFields
       if (Array.isArray(customFields)) customFields = JSON.stringify(customFields)
       db.insert(schema.settings)
@@ -133,8 +131,7 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    for (const raw of Array.isArray(data.vps) ? data.vps : []) {
-      const v = asObject(raw)
+    for (const v of data.vps) {
       const additionalIps = Array.isArray(v.additionalIps) ? JSON.stringify(v.additionalIps) : '[]'
       const dailyRate = v.dailyRate === '' || v.dailyRate == null ? null : Number(v.dailyRate)
       const monthlyRate = v.monthlyRate === '' || v.monthlyRate == null ? null : Number(v.monthlyRate)
@@ -148,8 +145,8 @@ export function importJsonSnapshot(data: BackupPayload): void {
           ipv6: String(v.ipv6 ?? ''),
           additionalIps,
           dns: String(v.dns ?? ''),
-          providerId: String(v.providerId ?? ''),
-          providerAccountId: String(v.providerAccountId ?? ''),
+          providerId: v.providerId ? String(v.providerId) : null,
+          providerAccountId: v.providerAccountId ? String(v.providerAccountId) : null,
           country: String(v.country ?? ''),
           city: String(v.city ?? ''),
           datacenter: String(v.datacenter ?? ''),
@@ -181,8 +178,7 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    for (const raw of Array.isArray(data.payments) ? data.payments : []) {
-      const pm = asObject(raw)
+    for (const pm of data.payments) {
       db.insert(schema.payments)
         .values({
           id: String(pm.id ?? ''),
@@ -190,15 +186,14 @@ export function importJsonSnapshot(data: BackupPayload): void {
           date: String(pm.date ?? ''),
           amount: Number(pm.amount) || 0,
           currency: String(pm.currency ?? ''),
-          providerAccountId: String(pm.providerAccountId ?? ''),
-          vpsId: pm.vpsId != null ? String(pm.vpsId) : null,
+          providerAccountId: pm.providerAccountId ? String(pm.providerAccountId) : null,
+          vpsId: pm.vpsId ? String(pm.vpsId) : null,
           note: String(pm.note ?? ''),
         })
         .run()
     }
 
-    for (const raw of Array.isArray(data.balanceLedger) ? data.balanceLedger : []) {
-      const bl = asObject(raw)
+    for (const bl of data.balanceLedger) {
       db.insert(schema.balanceLedger)
         .values({
           id: String(bl.id ?? ''),
@@ -207,15 +202,14 @@ export function importJsonSnapshot(data: BackupPayload): void {
           amount: Number(bl.amount) || 0,
           currency: String(bl.currency ?? ''),
           direction: String(bl.direction ?? ''),
-          providerAccountId: String(bl.providerAccountId ?? ''),
-          vpsId: bl.vpsId != null ? String(bl.vpsId) : null,
+          providerAccountId: bl.providerAccountId ? String(bl.providerAccountId) : null,
+          vpsId: bl.vpsId ? String(bl.vpsId) : null,
           note: String(bl.note ?? ''),
         })
         .run()
     }
 
-    for (const raw of Array.isArray(data.activeTariffs) ? data.activeTariffs : []) {
-      const t = asObject(raw)
+    for (const t of data.activeTariffs) {
       db.insert(schema.activeTariffs)
         .values({
           id: String(t.id ?? ''),
@@ -242,8 +236,7 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    for (const raw of Array.isArray(data.tariffSyncOptions) ? data.tariffSyncOptions : []) {
-      const o = asObject(raw)
+    for (const o of data.tariffSyncOptions) {
       const dcs = typeof o.datacenters === 'string' ? o.datacenters : JSON.stringify(o.datacenters || [])
       const pers = typeof o.periods === 'string' ? o.periods : JSON.stringify(o.periods || [])
       db.insert(schema.tariffSyncOptions)
@@ -256,8 +249,7 @@ export function importJsonSnapshot(data: BackupPayload): void {
         .run()
     }
 
-    for (const raw of Array.isArray(data.syncLog) ? data.syncLog : []) {
-      const log = asObject(raw)
+    for (const log of data.syncLog) {
       db.insert(schema.syncLog)
         .values({
           id: String(log.id ?? ''),
