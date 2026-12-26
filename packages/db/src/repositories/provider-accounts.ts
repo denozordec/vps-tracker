@@ -21,6 +21,7 @@ export interface AccountDependencyCounts {
   vps: number
   payments: number
   balanceLedger: number
+  financialPlans: number
   activeTariffs: number
   syncLog: number
 }
@@ -155,6 +156,8 @@ export const providerAccountsRepository = {
       vps: countVpsForAccount(id),
       payments: countPaymentsForAccount(id),
       balanceLedger: countLedgerForAccount(id),
+      financialPlans: getDb().select({ count: count() }).from(schema.financialPlans)
+        .where(eq(schema.financialPlans.providerAccountId, id)).get()?.count ?? 0,
       activeTariffs: countTariffsForAccount(id),
       syncLog: countSyncLogForAccount(id),
     }

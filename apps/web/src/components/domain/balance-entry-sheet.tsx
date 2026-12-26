@@ -19,6 +19,8 @@ const EMPTY: BalanceLedgerFormValues = {
 }
 
 interface BalanceEntrySheetProps {
+  planned?: boolean
+  editing?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   defaultValues: BalanceLedgerFormValues
@@ -33,6 +35,8 @@ export function balanceEntryFormDefaults(fallbackAccountId = ''): BalanceLedgerF
 }
 
 export function BalanceEntrySheet({
+  planned,
+  editing,
   open,
   onOpenChange,
   defaultValues,
@@ -47,8 +51,9 @@ export function BalanceEntrySheet({
     <FormSheetRhf
       open={open}
       onOpenChange={onOpenChange}
-      title="Новая запись по балансу"
-      submitLabel="Добавить запись"
+      title={planned ? 'План движения по балансу' : editing ? 'Редактировать запись' : 'Новая запись по балансу'}
+      submitLabel={planned ? 'Сохранить план' : editing ? 'Сохранить изменения' : 'Добавить запись'}
+      description={planned ? 'До проведения план не влияет на фактические расходы и остаток.' : undefined}
       schema={balanceLedgerSchema as unknown as ZodType<BalanceLedgerFormValues>}
       defaultValues={defaultValues}
       onSubmit={onSubmit}
@@ -94,6 +99,16 @@ export function BalanceEntrySheet({
                 }))}
               />
             </FormField>
+            {(watch('direction') === 'debit' || watch('serviceFrom') || watch('serviceUntil')) && (
+              <div className="grid gap-3 @md:grid-cols-2">
+                <FormField label="Услуга с" htmlFor="bl-from" error={errors.serviceFrom?.message}>
+                  <Input id="bl-from" type="date" {...register('serviceFrom')} />
+                </FormField>
+                <FormField label="По дату включительно" htmlFor="bl-until" error={errors.serviceUntil?.message}>
+                  <Input id="bl-until" type="date" {...register('serviceUntil')} />
+                </FormField>
+              </div>
+            )}
             <div className="border-t pt-4">
               <FormField label="Заметка" htmlFor="bl-note" error={errors.note?.message}>
                 <Textarea id="bl-note" placeholder="Необязательно" {...register('note')} />

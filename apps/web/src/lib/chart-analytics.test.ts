@@ -11,6 +11,7 @@ import { convertWithProviderRate, convertCurrency, normalizeRatesPayload } from 
 import type { Payment, Settings, Vps } from '@/types/entities'
 
 const settings: Settings[] = [{ id: 's1', baseCurrency: 'RUB' }]
+const asOf = new Date(2026, 2, 1)
 
 const activeVps: Vps = {
   id: 'v1',
@@ -31,10 +32,10 @@ const activeVps: Vps = {
 describe('chart-analytics', () => {
   it('keeps cents on actual payments, including the first day of a month', () => {
     const p: Payment = { id: 'p', type: 'monthly_debit', amount: 0.15, currency: 'RUB', date: '2026-03-01', providerAccountId: 'a' }
-    const result = aggregateDashboardExpensesByMonthYear([p], [], [activeVps], [], 2026, settings, null)
+    const result = aggregateDashboardExpensesByMonthYear([p], [], [activeVps], [], 2026, settings, null, undefined, asOf)
     expect(result.mode).toBe('actual')
     expect(result.rows[2]?.amount).toBe(0.15)
-    const missing = aggregateDashboardExpensesByMonthYear([{ ...p, currency: 'EUR' }], [], [activeVps], [], 2026, settings, null)
+    const missing = aggregateDashboardExpensesByMonthYear([{ ...p, currency: 'EUR' }], [], [activeVps], [], 2026, settings, null, undefined, asOf)
     expect(missing.mode).toBe('actual')
     expect(missing.rows[2]?.amount).toBeNaN()
   })
@@ -71,7 +72,8 @@ describe('chart-analytics', () => {
     const row = { id: '1', date: '2026-03-01', providerAccountId: 'a', currency: 'EUR', amount: 0.1 }
     expect(transactionValue({ ...row, type: 'topup', currency: '' })).toBe(9.5)
     const result = aggregateDashboardExpensesByMonthYear(
-      [{ ...row, type: 'direct_vps_payment' }], [{ ...row, type: 'manual', direction: 'debit' }], [], providers, 2026, settings, null, transactionValue,
+      [{ ...row, type: 'direct_vps_payment' }], [{ ...row, id: '2', type: 'manual', direction: 'debit' }],
+      [], providers, 2026, settings, null, transactionValue, asOf,
     )
     expect(result.rows[2]?.amount).toBe(19)
   })
@@ -158,6 +160,8 @@ describe('chart-analytics', () => {
       2026,
       settings,
       null,
+      undefined,
+      asOf,
     )
 
     expect(mode).toBe('actual')

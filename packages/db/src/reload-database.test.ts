@@ -79,6 +79,10 @@ describe('reloadDatabaseFromBuffer / readDatabaseFileBuffer', () => {
     'ALTER TABLE providers DROP COLUMN contact',
     'ALTER TABLE settings DROP COLUMN baseCurrency',
     "PRAGMA foreign_keys = OFF; INSERT INTO provider_accounts (id, name, providerId) VALUES ('orphan', 'Test', 'absent')",
+    `INSERT INTO spaces(id,name,slug,createdAt) VALUES ('other','Other','other','2026-01-01');
+     INSERT INTO vps (id,spaceId) VALUES ('foreign','other');
+     INSERT INTO vps_tariff_history (spaceId,vpsId,effectiveFrom,source)
+       VALUES ('space-main','foreign','2026-01-01','manual')`,
   ])('keeps the original on incompatible schema or failed migration (%s)', (sql) => {
     const data = editedBackup(sql)
     expect(() => reloadDatabaseFromBuffer(data)).toThrow(InvalidDatabaseBackupError)

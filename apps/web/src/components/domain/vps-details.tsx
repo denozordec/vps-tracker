@@ -106,7 +106,7 @@ function Configuration({ detail: { vps, health } }: Props) {
   )
 }
 
-function Placement({ detail: { vps, provider, account, sync } }: Props) {
+function Placement({ detail: { vps, provider, account, sync }, pendingHistory }: Props & { pendingHistory?: boolean }) {
   const last = sync[0]
   return (
     <Section title="Размещение" icon={MapPinIcon}
@@ -119,7 +119,7 @@ function Placement({ detail: { vps, provider, account, sync } }: Props) {
         <Fact label="Хостер">{provider?.name}</Fact>
         <Fact label="Аккаунт">{account?.name}</Fact>
         <Fact label="Синхронизация">
-          {last ? <>
+          {pendingHistory ? '—' : last ? <>
             <span className="text-xs font-normal text-muted-foreground">{formatRelativeTime(syncTime(last))}</span>
             <StatusBadge size="default" status={last.status} label={syncLabels[last.status]} />
           </> : <span className="font-normal text-muted-foreground">Нет данных</span>}
@@ -146,12 +146,12 @@ function Membership({ detail: { vps, project, fields } }: Props) {
   )
 }
 
-export function Overview({ detail }: Props) {
+export function Overview({ detail, pendingHistory }: Props & { pendingHistory?: boolean }) {
   const { vps, domains } = detail
   return (
     <div className="vps-layout">
       <Configuration detail={detail} />
-      <Placement detail={detail} />
+      <Placement detail={detail} pendingHistory={pendingHistory} />
       <Section title="Сеть и доступ" icon={GlobeIcon}>
         <dl className="vps-facts">
           <Fact label="IPv4"><span className="font-mono">{vps.ip || '—'}</span></Fact>
@@ -160,7 +160,7 @@ export function Overview({ detail }: Props) {
           <Fact label="DNS"><span className="font-mono">{vps.dns || '—'}</span></Fact>
           <Fact label="Порт SSH">{vps.sshPort ?? 22}</Fact>
           <Fact label="Домены CFDM">
-            {domains.length ? <VpsDomainsCell domains={domains} /> : <span className="font-normal text-muted-foreground">Нет привязок</span>}
+            {pendingHistory ? '—' : domains.length ? <VpsDomainsCell domains={domains} /> : <span className="font-normal text-muted-foreground">Нет привязок</span>}
           </Fact>
         </dl>
       </Section>

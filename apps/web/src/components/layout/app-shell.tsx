@@ -49,6 +49,7 @@ import { NavUser } from '@/components/layout/nav-user'
 import { AppSwitcher } from '@/components/app-switcher'
 import { GlobalSearch, useGlobalSearchHotkey } from '@/components/global-search'
 import { dashboardStatsQueryOptions } from '@/queries/dashboard'
+import { snapshotKeys } from '@/queries/snapshot'
 import {
   can,
   permissionForPath,
@@ -303,7 +304,7 @@ function NavGroupSection({ group, pathname }: { group: NavGroup; pathname: strin
 function SpaceScopedMain({ children }: { children: ReactNode }) {
   const { spaceId } = useSpaceId()
   return (
-    <div key={spaceId ?? 'default'} className="flex min-w-0 flex-1 flex-col gap-4">
+    <div key={snapshotKeys.space(spaceId)[1]} className="flex min-w-0 flex-1 flex-col gap-4">
       {children}
     </div>
   )

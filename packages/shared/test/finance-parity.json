@@ -1,0 +1,21 @@
+{
+  "today": "2026-12-26",
+  "server": { "id": "v-1", "providerId": "prov-1", "providerAccountId": "acc-1", "currency": "RUB", "dailyRate": 30 },
+  "payments": [
+    { "id": "charge", "providerAccountId": "acc-1", "date": "2026-12-24", "type": "daily_debit", "amount": 120, "currency": "RUB" },
+    { "id": "future", "providerAccountId": "acc-1", "date": "2026-12-31", "type": "monthly_debit", "amount": 30, "currency": "RUB" }
+  ],
+  "ledger": [
+    { "id": "charge", "providerAccountId": "acc-1", "vpsId": "v-1", "date": "2026-12-24", "type": "manual", "direction": "debit", "amount": 120, "currency": "RUB" },
+    { "id": "today", "providerAccountId": "acc-1", "date": "2026-12-26", "type": "manual", "direction": "credit", "amount": 210, "currency": "RUB" },
+    { "id": "next", "providerAccountId": "acc-1", "date": "2027-01-25", "type": "manual", "direction": "credit", "amount": 3000, "currency": "RUB" },
+    { "id": "later", "providerAccountId": "acc-1", "date": "2027-01-01", "type": "manual", "direction": "debit", "amount": 40, "currency": "RUB" }
+  ],
+  "balanceUsd": 1,
+  "rates": { "base": "USD", "rates": { "RUB": 90 } },
+  "fleet": { "count": 100, "monthlyRate": 1, "usdRate": 90.005 },
+  "expected": {
+    "december": 120, "december31": 150, "january": 40, "ledger": 90, "days": 3,
+    "expiry": "2026-12-29", "ids": ["v-1"], "fleetTotal": 9000.5
+  }
+}

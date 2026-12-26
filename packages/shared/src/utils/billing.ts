@@ -55,6 +55,13 @@ export function vpsTariffMonthlyBurn(vps: {
   return vpsTariffComparableDailyRate(vps) * 30
 }
 
+export function hasTariffRate(vps: Pick<PaidUntilVps, 'tariffType' | 'dailyRate' | 'monthlyRate'>, forecast = false) {
+  const raw = vps.tariffType === 'daily' ? vps.dailyRate : vps.tariffType === 'monthly' ? vps.monthlyRate : null
+  if (raw != null && String(raw).trim()) return Number.isFinite(Number(raw)) && Number(raw) >= 0
+  const fallback = vpsTariffMonthlyBurn(vps)
+  return !forecast && Number.isFinite(fallback) && fallback > 0
+}
+
 export function effectiveVpsTariffCurrency(vps: Vps, provider?: Provider | null): string {
   const ownRaw = (vps?.currency || '').trim()
   if (ownRaw) return toIsoCurrency(ownRaw)
@@ -195,7 +202,7 @@ export function dashboardTotals(
     if (v.status !== 'active') continue
     activeVpsCount++
     const amount = convertVpsMonthlyBurnToBase(v, providers.get(v.providerId ?? ''), snapshot.settings, rates)
-    if (amount !== 0) pricedVpsCount++
+    if (amount !== 0 || hasTariffRate(v)) pricedVpsCount++
     burn += amount
   }
   for (const a of snapshot.providerAccounts) {

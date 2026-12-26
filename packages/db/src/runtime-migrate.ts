@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { consolidateAllProviderApiSources } from './maintenance/consolidate-api.js'
+import { installFinanceHistory } from './finance-history.js'
 
 const MAIN_SPACE_ID = 'space-main'
 
@@ -134,6 +135,44 @@ const CORE_TABLE_MIGRATIONS: string[] = [
     FOREIGN KEY (providerAccountId) REFERENCES provider_accounts(id),
     FOREIGN KEY (vpsId) REFERENCES vps(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS vps_tariff_history (
+    spaceId TEXT NOT NULL REFERENCES spaces(id),
+    vpsId TEXT NOT NULL REFERENCES vps(id) ON DELETE CASCADE,
+    effectiveFrom TEXT NOT NULL,
+    tariffType TEXT,
+    dailyRate REAL,
+    monthlyRate REAL,
+    currency TEXT,
+    source TEXT NOT NULL CHECK (source IN ('manual', 'sync', 'migration'))
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS tariff_history_start ON vps_tariff_history(spaceId, vpsId, effectiveFrom)`,
+  `CREATE TABLE IF NOT EXISTS financial_plans (
+    id TEXT PRIMARY KEY NOT NULL,
+    spaceId TEXT NOT NULL REFERENCES spaces(id),
+    kind TEXT NOT NULL CHECK (kind IN ('payment', 'ledger')),
+    type TEXT NOT NULL,
+    date TEXT NOT NULL,
+    amount REAL NOT NULL CHECK (amount >= 0),
+    currency TEXT NOT NULL,
+    providerAccountId TEXT NOT NULL REFERENCES provider_accounts(id),
+    direction TEXT,
+    vpsId TEXT REFERENCES vps(id) ON DELETE SET NULL,
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'posted', 'cancelled')),
+    postedId TEXT,
+    serviceFrom TEXT,
+    serviceUntil TEXT,
+    CHECK ((status = 'posted') = (postedId IS NOT NULL))
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS financial_plans_posted ON financial_plans(spaceId, kind, postedId)`,
+  `CREATE INDEX IF NOT EXISTS financial_plans_due ON financial_plans(spaceId, status, date)`,
+  `CREATE TABLE IF NOT EXISTS fx_rates (
+    spaceId TEXT NOT NULL REFERENCES spaces(id),
+    date TEXT NOT NULL,
+    base TEXT NOT NULL,
+    rates TEXT NOT NULL CHECK (json_valid(rates))
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS fx_rates_day ON fx_rates(spaceId, date)`,
   `CREATE TABLE IF NOT EXISTS settings (
     id TEXT PRIMARY KEY,
     spaceId TEXT NOT NULL DEFAULT 'space-main',
@@ -355,6 +394,9 @@ const CORE_TABLE_MIGRATIONS: string[] = [
 
 /** Additive columns for DBs created before spaces / notifications / etc. */
 const COLUMN_MIGRATIONS: string[] = [
+  ...['payments', 'balance_ledger'].flatMap(table =>
+    ['fxRate REAL', 'fxBase TEXT', 'fxSource TEXT', 'fxDate TEXT', 'serviceFrom TEXT', 'serviceUntil TEXT']
+      .map(column => `ALTER TABLE ${table} ADD COLUMN ${column}`)),
   `ALTER TABLE vps ADD COLUMN customData TEXT`,
   `ALTER TABLE vps ADD COLUMN last_health_status TEXT`,
   `ALTER TABLE vps ADD COLUMN last_health_checked_at TEXT`,
@@ -559,7 +601,10 @@ export function ensureRuntimeSchema(sqlite: Database.Database): void {
     CREATE INDEX IF NOT EXISTS payments_account ON payments(providerAccountId);
     CREATE INDEX IF NOT EXISTS payments_space_date ON payments(spaceId, date);
     CREATE INDEX IF NOT EXISTS ledger_space_date ON balance_ledger(spaceId, date);
-    CREATE INDEX IF NOT EXISTS ledger_space_account_currency ON balance_ledger(spaceId, providerAccountId, currency, direction, amount);
+    CREATE INDEX IF NOT EXISTS ledger_space_account_currency_date ON balance_ledger(spaceId, providerAccountId, currency, direction, amount, date);
+    DROP INDEX IF EXISTS ledger_space_account_currency;
+    CREATE INDEX IF NOT EXISTS balance_ledger_pending_fx ON balance_ledger(spaceId, fxDate) WHERE fxRate IS NULL AND fxDate IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS payments_pending_fx ON payments(spaceId, fxDate) WHERE fxRate IS NULL AND fxDate IS NOT NULL;
     CREATE INDEX IF NOT EXISTS ipregion_space_probe_created ON ipregion_runs(spaceId, probePublicIp, createdAt, id);
     CREATE INDEX IF NOT EXISTS ipregion_space_created ON ipregion_runs(spaceId, createdAt, id);
     CREATE INDEX IF NOT EXISTS censorcheck_space_probe_created ON censorcheck_runs(spaceId, probePublicIp, createdAt, id);
@@ -570,5 +615,6 @@ export function ensureRuntimeSchema(sqlite: Database.Database): void {
     `UPDATE notification_state SET key = spaceId || '::' || key
      WHERE spaceId != '${MAIN_SPACE_ID}' AND instr(key, '::') = 0`,
   )
+  installFinanceHistory(sqlite)
   migrated.add(sqlite)
 }

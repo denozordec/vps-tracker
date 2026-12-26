@@ -1,7 +1,8 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, schema } from '@cfdm/db'
 import { balanceLedgerRepository } from '@cfdm/db/repositories/balance-ledger'
-import { calendarDaysBetween, paidUntilDates } from '@cfdm/shared/utils/paid-until'
+import { calendarDaysBetween, localDateKey, paidUntilDates, paidUntilForecast } from '@cfdm/shared/utils/paid-until'
+import type { RatesData } from '@cfdm/shared/utils/billing'
 import type { NotificationPayload } from './types.js'
 
 const UPCOMING_DAYS = 7
@@ -15,7 +16,7 @@ const htmlLines = (lines: string[]) => lines.map(escapeHtml).join('\n')
 
 type VpsRow = typeof schema.vps.$inferSelect
 
-export function buildPaymentExpiryNotification(now = new Date()): NotificationPayload | null {
+export function paymentExpirySnapshot(now: Date) {
   const db = getDb()
   const spaceId = getCurrentSpaceId()
   const vpsList = db
@@ -30,15 +31,22 @@ export function buildPaymentExpiryNotification(now = new Date()): NotificationPa
     .where(eq(schema.providerAccounts.spaceId, spaceId))
     .all()
   const balanceLedger = providerAccounts.some((a) => a.balanceApi == null)
-    ? balanceLedgerRepository.totalsByAccount() : []
+    ? balanceLedgerRepository.totalsByAccount(now) : []
   const providers = db.select().from(schema.providers).where(eq(schema.providers.spaceId, spaceId)).all()
-  const providerNames = new Map(providers.map((p) => [p.id, p.name]))
   const settings = db.select({ baseCurrency: schema.settings.baseCurrency })
     .from(schema.settings).where(eq(schema.settings.spaceId, spaceId)).all()
-  const dates = paidUntilDates({ vps: vpsList, providers, providerAccounts, balanceLedger, settings, now })
+  const context = { vps: vpsList, providers, providerAccounts, balanceLedger, settings, now }
+  return { ...context, ...paidUntilForecast(context) }
+}
+
+export function buildPaymentExpiryNotification(
+  now = new Date(), rates: RatesData | null = null, snapshot = paymentExpirySnapshot(now),
+): NotificationPayload | null {
+  const providerNames = new Map(snapshot.providers.map((p) => [p.id, p.name]))
+  const dates = rates ? paidUntilDates({ ...snapshot, rates }) : snapshot.dates
 
   const upcoming: { vps: VpsRow; paidUntil: Date; provider: string }[] = []
-  for (const vps of vpsList) {
+  for (const vps of snapshot.vps) {
     const paidUntil = dates.get(vps.id)
     if (!paidUntil) continue
     const days = calendarDaysBetween(paidUntil, now)
@@ -56,7 +64,7 @@ export function buildPaymentExpiryNotification(now = new Date()): NotificationPa
   const plain = `Истекает оплата ${summary}${lines.join('\n')}`
   const html = `⚠️ <b>Истекает оплата</b> ${summary}${htmlLines(lines)}`
   const fingerprint = upcoming
-    .map(({ vps, paidUntil }) => `${vps.id}:${paidUntil.toISOString().slice(0, 10)}`)
+    .map(({ vps, paidUntil }) => `${vps.id}:${localDateKey(paidUntil)}`)
     .sort()
     .join('|')
 

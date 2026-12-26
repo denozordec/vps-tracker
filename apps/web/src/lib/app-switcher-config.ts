@@ -62,5 +62,5 @@ export function getAppUrl(
 export function getCurrentApp(
   config: AppSwitcherConfig = DEFAULT_APP_SWITCHER_CONFIG,
 ): AppSwitcherEntry {
-  return config.apps.find((app) => app.id === CURRENT_APP_ID) ?? config.apps[0]!
+  return config.apps.find((app) => app.id === CURRENT_APP_ID) ?? config.apps[0] ?? DEFAULT_APP_SWITCHER_CONFIG.apps[0]!
 }

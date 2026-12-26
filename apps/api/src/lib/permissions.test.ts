@@ -18,6 +18,14 @@ describe('hasPermission hierarchy', () => {
 })
 
 describe('permissionForRequest', () => {
+  it('applies existing sections to inventory, finance, history and plans', () => {
+    expect(permissionForRequest('GET', '/api/inventory')).toBe('vps:vps:read')
+    expect(permissionForRequest('GET', '/api/finance/report?detail=1')).toBe('vps:payments:read')
+    expect(permissionForRequest('GET', '/api/financial-plans')).toBe('vps:payments:read')
+    expect(permissionForRequest('POST', '/api/financial-plans/1/confirm')).toBe('vps:payments:write')
+    expect(permissionForRequest('PUT', '/api/tariff-history/1')).toBe('vps:vps:write')
+  })
+
   it('maps vps CRUD', () => {
     expect(permissionForRequest('GET', '/api/vps')).toBe('vps:vps:read')
     expect(permissionForRequest('GET', '/api/censorcheck/current')).toBe('vps:vps:read')

@@ -5,12 +5,13 @@ import { useMemo, useState } from 'react'
 import { PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { savePlan, useJournal } from '@/queries/finance-journal'
+import { useSpaceId } from '@/lib/space'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
 import { JournalTable } from '@/components/domain/journal-table'
 import { journalContext, paymentSearch } from '@/lib/finance-journal'
-import { recentRange } from '@/components/domain/journal-filters'
 import { CrudListPage } from '@/components/crud-list-page'
 import { journalDate } from '@/components/domain/finance-journal'
 import { SectionHeading } from '@/components/section-heading'
@@ -19,13 +20,12 @@ import { RowActions } from '@/components/row-actions'
 import { PaymentEditSheet, paymentFormDefaults } from '@/components/domain/payment-edit-sheet'
 import type { PaymentFormValues } from '@/lib/schemas'
 import type { Payment } from '@/types/entities'
-import { formatCurrency, localDateKey } from '@/lib/format'
-import { calendarDate } from '@/lib/paid-until'
+import { formatCurrency } from '@/lib/format'
 
 export const Route = createFileRoute('/_auth/payments')({
   validateSearch: search => paymentSearch.parse(search),
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
+    queryClient.ensureQueryData(inventoryQueryOptions()),
   component: PaymentsPage,
 })
 
@@ -33,21 +33,25 @@ function PaymentsPage() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { spaceId } = useSpaceId()
+  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions(spaceId))
+  const journal = useJournal<Payment>('payments', search)
+  const planned = search.status === 'planned'
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
   const money = useMemo(
     () => transactionAmounts(snapshot, ratesData),
     [snapshot, ratesData],
   )
-  const { transactionCurrency, transactionValue } = money
+  const { transactionCurrency } = money
   const [open, setOpen] = useState(false)
   const [formDefaults, setFormDefaults] = useState<PaymentFormValues>(
     paymentFormDefaults(null),
   )
 
   const saveMut = useMutation({
-    mutationFn: (r: PaymentFormValues) => {
+    mutationFn: async (r: PaymentFormValues) => {
+      if (planned) return savePlan('payment', r, r.id)
       const payload = {
         ...r,
         vpsId: r.vpsId?.trim() || '',
@@ -58,7 +62,7 @@ function PaymentsPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
-      toast.success('Платёж сохранён', { position: 'bottom-right' })
+      toast.success(planned ? 'План сохранён' : 'Платёж сохранён', { position: 'bottom-right' })
       setOpen(false)
     },
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
@@ -92,19 +96,14 @@ function PaymentsPage() {
         providerAccountId: p.providerAccountId ?? '',
         vpsId: p.vpsId ?? '',
         note: p.note ?? '',
+        serviceFrom: p.serviceFrom,
+        serviceUntil: p.serviceUntil,
       }),
     )
     setOpen(true)
   }
 
-  const payments = snapshot?.payments ?? []
-  const { from, to } = recentRange()
-  const recent = payments.filter(p => {
-    const date = calendarDate(p.date)
-    const key = date && localDateKey(date)
-    return key && key >= from && key <= to
-  })
-  const recentSum = recent.reduce((sum, p) => sum + transactionValue(p), 0)
+  const recent = journal.data?.recent
   const base = settings?.baseCurrency || 'RUB'
 
   return (
@@ -112,17 +111,17 @@ function PaymentsPage() {
       title="Платежи"
       description="Пополнения балансов и прямые платежи за VPS"
       heading={
-        <SectionHeading kind="payments" title="Платежи" meta={snapshot && !isError && (
+        <SectionHeading kind="payments" title="Платежи" meta={snapshot && !isError && recent && (
           <>
-            <span>Всего платежей <b>{payments.length}</b></span>
-            <span>За 30 дней <b>{recent.length}</b> · <b>{formatCurrency(recentSum, base)}</b></span>
+            <span>{planned ? 'Планов' : search.status === 'cancelled' ? 'Отменено' : 'Всего платежей'} <b>{journal.data?.size}</b></span>
+            <span>За 30 дней <b>{recent.count}</b> · <b>{formatCurrency(recent.total ?? NaN, base)}</b></span>
           </>
         )} />
       }
       actions={
-        <Button size="sm" onClick={openCreate}>
+        search.status !== 'cancelled' && <Button size="sm" onClick={openCreate}>
           <PlusIcon data-icon="inline-start" />
-          Добавить<span className="max-[380px]:sr-only"> платёж</span>
+          {planned ? 'Запланировать' : 'Добавить'}<span className="max-[380px]:sr-only"> платёж</span>
         </Button>
       }
       data={snapshot}
@@ -131,18 +130,10 @@ function PaymentsPage() {
       error={error}
       onRetry={() => refetch()}
       skeleton={<TableSkeleton />}
-      empty={snapshot?.payments.length === 0}
-      emptyTitle="Платежей нет"
-      emptyDescription="Добавьте первый платёж или дождитесь синхронизации"
-      emptyAction={
-        <Button onClick={openCreate}>
-          <PlusIcon data-icon="inline-start" />
-          Добавить платёж
-        </Button>
-      }
       sheet={
         snapshot ? (
           <PaymentEditSheet
+            planned={planned}
             open={open}
             onOpenChange={setOpen}
             defaultValues={formDefaults}
@@ -156,10 +147,11 @@ function PaymentsPage() {
       }
     >
       {data => (
-        <JournalTable entries={data.payments} snapshot={data} rates={ratesData} money={money}
+        <JournalTable key={spaceId} journal={journal} editPlan={openEdit} snapshot={data} rates={ratesData} money={money}
           filters={search} onFilters={next => void navigate({ search: paymentSearch.parse(next), replace: true, resetScroll: false })}
-          actions={p => (
+          actions={(p, extra) => (
             <RowActions
+              extra={extra}
               onEdit={() => openEdit(p)}
               onDelete={() => delMut.mutate(p.id)}
               deleteTitle="Удалить платёж?"

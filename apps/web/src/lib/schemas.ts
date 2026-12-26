@@ -3,6 +3,7 @@ import { apiTypeSchema as sharedApiTypeSchema } from '@cfdm/shared/contracts/pro
 import { billingModeSchema as sharedBillingModeSchema } from '@cfdm/shared/contracts/provider-account'
 import { customFieldsSchema } from '@cfdm/shared/contracts/custom-fields'
 import { DEFAULT_TELEGRAM_API_URL } from '@cfdm/shared/contracts/settings'
+import { periodError, servicePeriodFields, validServicePeriod } from '@cfdm/shared/contracts/service-period'
 
 export const vpsStatusSchema = z.enum(['active', 'paused', 'archived'])
 export const tariffTypeSchema = z.enum(['daily', 'monthly'])
@@ -68,6 +69,7 @@ export const vpsSchema = z.object({
 })
 
 export const paymentSchema = z.object({
+  ...servicePeriodFields,
   id: z.string().min(1).optional(),
   type: paymentTypeSchema,
   date: z.string().min(1, 'Дата обязательна'),
@@ -76,16 +78,17 @@ export const paymentSchema = z.object({
   providerAccountId: z.string().min(1, 'Выберите аккаунт'),
   vpsId: z.string().optional().default(''),
   note: z.string().optional().default(''),
-})
+}).refine(validServicePeriod, periodError)
 
 export const balanceLedgerSchema = z.object({
+  ...servicePeriodFields,
   providerAccountId: z.string().min(1, 'Выберите аккаунт'),
   direction: ledgerDirectionSchema,
   amount: z.coerce.number().min(0, 'Сумма должна быть ≥ 0'),
   currency: z.string().min(1).default('RUB'),
   date: z.string().min(1, 'Дата обязательна'),
   note: z.string().optional().default(''),
-})
+}).refine(validServicePeriod, periodError)
 
 export const settingsSchema = z.object({
   id: z.string().optional(),

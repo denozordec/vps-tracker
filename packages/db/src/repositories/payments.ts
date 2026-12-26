@@ -15,11 +15,13 @@ function normalize(input: Partial<Row>) {
     providerAccountId: input.providerAccountId || null,
     vpsId: input.vpsId || null,
     note: input.note ?? '',
+    serviceFrom: input.serviceFrom || null,
+    serviceUntil: input.serviceUntil || null,
   }
 }
 
 export const paymentsRepository = {
-  addSynced(source: string, payments: (Omit<Row, 'id' | 'spaceId'> & { externalId: string } | null)[]): number {
+  addSynced(source: string, payments: (Pick<Row, 'type' | 'date' | 'amount' | 'currency' | 'providerAccountId' | 'vpsId' | 'note'> & { externalId: string } | null)[]): number {
     if (!payments.length) return 0
     const sqlite = getSqlite()
     const spaceId = getCurrentSpaceId()

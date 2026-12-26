@@ -52,7 +52,7 @@ async function handoffOnUnauthorized(): Promise<void> {
   }
 }
 
-async function fetchApi<T>(path: string, options: RequestInit = {}, spaceId = getStoredSpaceId()): Promise<T> {
+export async function fetchApi<T>(path: string, options: RequestInit = {}, spaceId = getStoredSpaceId()): Promise<T> {
   const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
   const headers = new Headers(options.headers)
   if (options.body != null && !headers.has('Content-Type')) {

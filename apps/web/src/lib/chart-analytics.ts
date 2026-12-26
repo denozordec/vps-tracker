@@ -1,5 +1,6 @@
-import { effectiveAccountBalanceCurrency } from '@cfdm/shared/utils/account-balance'
-import { toIsoCurrency } from '@cfdm/shared/utils/currency'
+import {
+  financeOperations, isExpense, isExpensePayment, transactionAmounts as amounts, type FxMode,
+} from '@cfdm/shared/utils/finance'
 import { roundMoney } from '@cfdm/shared/utils/billing'
 import { calendarDate } from '@/lib/paid-until'
 import type {
@@ -11,15 +12,10 @@ import type {
   Provider,
   BalanceLedgerRow,
 } from '@/types/entities'
-import {
-  canonicalPaymentType,
-  convertWithProviderRate,
-  convertVpsMonthlyBurnToBase,
-  monthKey,
-} from '@/lib/format'
+import { convertVpsMonthlyBurnToBase, monthKey } from '@/lib/format'
 import { providerByIdMap } from '@/lib/billmanager'
 
-const INCOME_PAYMENT_TYPES = new Set(['provider_balance_topup'])
+export { isExpensePayment }
 
 const MONTH_SHORT_RU = [
   'янв',
@@ -44,10 +40,6 @@ export function formatMonthShortRu(monthIndex: number): string {
   return MONTH_SHORT_RU[monthIndex] ?? ''
 }
 
-export function isExpensePayment(type: string): boolean {
-  return !INCOME_PAYMENT_TYPES.has(canonicalPaymentType(type))
-}
-
 function yearFromDateString(dateString: string): number | null {
   const key = monthKey(dateString)
   if (!key) return null
@@ -60,38 +52,9 @@ export type TransactionValue = (row: Payment | BalanceLedgerRow) => number
 export function transactionAmounts(
   snapshot: Pick<DataSnapshot, 'settings' | 'providerAccounts' | 'providers'> | undefined,
   rates: RatesData | null,
+  mode: FxMode = 'current',
 ) {
-  const providerById = providerByIdMap(snapshot?.providers ?? [])
-  const accounts = new Map(snapshot?.providerAccounts.map((a) => [a.id, a]))
-  const base = snapshot?.settings[0]?.baseCurrency || 'RUB'
-  function transactionCurrency(row: Payment | BalanceLedgerRow) {
-    if (row.currency?.trim()) return toIsoCurrency(row.currency)
-    const account = accounts.get(row.providerAccountId)
-    return toIsoCurrency(account ? effectiveAccountBalanceCurrency(account, providerById.get(account.providerId), base) : base)
-  }
-  const transactionValue: TransactionValue = (row) => {
-    const account = accounts.get(row.providerAccountId)
-    const provider = account && providerById.get(account.providerId)
-    const converted = convertWithProviderRate(row.amount, transactionCurrency(row), provider, snapshot?.settings ?? null, rates)
-    return converted.source === 'no-rates' ? NaN : converted.value
-  }
-  return { accounts, providerById, transactionCurrency, transactionValue }
-}
-
-function monthBuckets<T extends Payment | BalanceLedgerRow>(
-  rows: T[],
-  year: number,
-  transactionValue: TransactionValue,
-  include: (row: T) => boolean,
-  byMonth = Array.from({ length: 12 }, () => 0),
-): number[] {
-  for (const row of rows) {
-    if (!include(row)) continue
-    const date = calendarDate(row.date)
-    if (!date || date.getFullYear() !== year) continue
-    byMonth[date.getMonth()]! += transactionValue(row)
-  }
-  return byMonth
+  return amounts(snapshot, rates, mode)
 }
 
 function bucketsToRows(buckets: number[]): { month: string; amount: number }[] {
@@ -114,22 +77,12 @@ export function availablePaymentYears(payments: Payment[]): number[] {
 export function availableExpenseYears(
   payments: Payment[],
   balanceLedger: BalanceLedgerRow[],
+  today = new Date(),
 ): number[] {
-  const years = new Set<number>()
-
-  for (const p of payments) {
-    if (!isExpensePayment(p.type)) continue
-    const year = yearFromDateString(p.date)
-    if (year != null) years.add(year)
+  const years = new Set([today.getFullYear()])
+  for (const { row, date } of financeOperations(payments, balanceLedger, today)) {
+    if (isExpense(row)) years.add(date.getFullYear())
   }
-
-  for (const row of balanceLedger) {
-    if (row.direction !== 'debit') continue
-    const year = yearFromDateString(row.date)
-    if (year != null) years.add(year)
-  }
-
-  years.add(new Date().getFullYear())
   return Array.from(years).sort((a, b) => b - a)
 }
 
@@ -139,7 +92,13 @@ export function aggregatePaymentsByMonthYear(
   transactionValue: TransactionValue,
   filter: PaymentChartFilter = 'all',
 ): { month: string; amount: number }[] {
-  return bucketsToRows(monthBuckets(payments, year, transactionValue, (p) => filter === 'all' || isExpensePayment(p.type)))
+  const byMonth = Array.from({ length: 12 }, () => 0)
+  for (const row of payments) {
+    if (filter === 'expense' && !isExpensePayment(row.type)) continue
+    const date = calendarDate(row.date)
+    if (date?.getFullYear() === year) byMonth[date.getMonth()] += transactionValue(row)
+  }
+  return bucketsToRows(byMonth)
 }
 
 export function aggregateEstimatedVpsBurnByMonthYear(
@@ -148,9 +107,9 @@ export function aggregateEstimatedVpsBurnByMonthYear(
   year: number,
   settings: Settings[],
   ratesData: RatesData | null,
+  now = new Date(),
 ): { month: string; amount: number }[] {
   const providerById = providerByIdMap(providers)
-  const now = new Date()
   const byMonth = Array.from({ length: 12 }, () => 0)
 
   // Без факта списаний не выдумываем историю: оценка = текущий burn только в текущем месяце.
@@ -179,13 +138,20 @@ export function aggregateDashboardExpensesByMonthYear(
   year: number,
   settings: Settings[],
   ratesData: RatesData | null,
-  transactionValue = transactionAmounts({ settings, providers, providerAccounts: [] }, ratesData).transactionValue,
+  transactionValue: TransactionValue = transactionAmounts({ settings, providers, providerAccounts: [] }, ratesData).transactionValue,
+  today = new Date(),
 ): { rows: { month: string; amount: number }[]; mode: DashboardExpenseChartMode } {
-  const combined = monthBuckets(payments, year, transactionValue, (p) => isExpensePayment(p.type))
-  monthBuckets(balanceLedger, year, transactionValue, (row) => row.direction === 'debit', combined)
+  const combined = Array.from({ length: 12 }, () => 0)
+  let actual = false
+  const end = year < today.getFullYear() ? new Date(year, 11, 31) : today
+  for (const { row, date } of financeOperations(payments, balanceLedger, end, new Date(year, 0, 1))) {
+    if (!isExpense(row)) continue
+    actual = true
+    combined[date.getMonth()] += transactionValue(row)
+  }
   const rows = bucketsToRows(combined)
 
-  if (combined.some((amount) => amount !== 0)) {
+  if (actual) {
     return { rows, mode: 'actual' }
   }
 
@@ -195,6 +161,7 @@ export function aggregateDashboardExpensesByMonthYear(
     year,
     settings,
     ratesData,
+    today,
   )
   if (estimated.some((row) => row.amount !== 0)) {
     return { rows: estimated, mode: 'estimate' }

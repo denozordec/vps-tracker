@@ -1,6 +1,9 @@
 import { eq, getTableColumns, isNull } from 'drizzle-orm'
 import { getDb, getSqlite, pruneOldLogs, schema, runWithSpaceAsync, MAIN_SPACE_ID } from '@cfdm/db'
 import { spacesRepository } from '@cfdm/db/repositories/spaces'
+import { normalizeRatesPayload } from '@cfdm/shared/utils/billing'
+import { fetchSavedRates } from './rates.js'
+import { eventEnabled } from './notifications/types.js'
 
 import { resolveSyncAccount, getProviderAdapter, type SyncReadyAccount } from './providers/index.js'
 import { runAccountSync, SyncInProgressError } from './providers/sync-job.js'
@@ -14,6 +17,7 @@ import {
   buildPaymentExpiryNotification,
   buildSyncDigestNotification,
   buildVpsHealthNotification,
+  paymentExpirySnapshot,
 } from './notifications/rules.js'
 
 /** Pull bindings from CFDM → vps_domains (domains on VPS). */
@@ -126,7 +130,12 @@ export const runRetention = () =>
   })
 
 async function notificationTick(settings: SettingsRow): Promise<void> {
-  const payload = buildPaymentExpiryNotification()
+  const now = new Date()
+  const snapshot = paymentExpirySnapshot(now)
+  const url = settings.ratesUrl?.trim()
+  const rates = url && snapshot.needsRates && eventEnabled(settings, 'payment_expiry')
+    ? normalizeRatesPayload(await fetchSavedRates(url).catch(() => null)) : null
+  const payload = buildPaymentExpiryNotification(now, rates, snapshot)
   if (payload) await publishNotification(settings, payload)
 }
 

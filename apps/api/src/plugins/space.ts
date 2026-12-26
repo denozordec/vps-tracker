@@ -66,6 +66,8 @@ const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 /** Routes without their own requireSpaceRole: a space viewer must not write here. */
 const MEMBER_WRITE_PREFIXES = [
   '/api/payments',
+  '/api/financial-plans',
+  '/api/tariff-history',
   '/api/balance-ledger',
   '/api/providers',
   '/api/provider-accounts',

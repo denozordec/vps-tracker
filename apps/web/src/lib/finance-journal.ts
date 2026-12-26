@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { roundMoney } from '@cfdm/shared/utils/billing'
+import { operationStatus } from '@cfdm/shared/contracts/financial-plan'
 import { effectiveAccountBalanceCurrency } from './account'
 import { canonicalPaymentType, localDateKey, paymentTypeLabel } from './format'
 import { calendarDate } from './paid-until'
@@ -10,9 +11,12 @@ type Money = ReturnType<typeof transactionAmounts>
 export type Entry = Payment | BalanceLedgerRow
 const id = z.string().trim().min(1).max(128).optional().catch(undefined)
 const date = z.string().length(10).refine(v => !!calendarDate(v)).optional().catch(undefined)
-const common = z.object({ provider: id, account: id, currency: id, from: date, to: date })
+const common = z.object({
+  provider: id, account: id, currency: z.string().regex(/^[A-Z]{3}$/).optional().catch(undefined),
+  from: date, to: date, vps: id, project: id, status: operationStatus.optional().catch(undefined),
+})
 export const paymentSearch = common.extend({
-  kind: z.enum(['direct', 'topup', 'charges']).optional().catch(undefined), vps: id, project: id,
+  kind: z.enum(['direct', 'topup', 'charges']).optional().catch(undefined),
 })
 export const ledgerSearch = common.extend({
   kind: z.enum(['credit', 'debit']).optional().catch(undefined),
@@ -92,7 +96,7 @@ export function journalSelection<T extends Entry>(entries: T[], data: DataSnapsh
   return { rows, counts, sums, total, originals, missing }
 }
 
-export function journalExport(rows: Entry[], data: DataSnapshot, money: Money) {
+export function journalExport(rows: Entry[], data: DataSnapshot, money: Money, status: JournalFilters['status'] = 'posted') {
   const servers = new Map(data.vps.map(v => [v.id, v]))
   const base = (data.settings[0]?.baseCurrency || 'RUB').toUpperCase()
   return rows.map(row => {
@@ -102,6 +106,8 @@ export function journalExport(rows: Entry[], data: DataSnapshot, money: Money) {
     const sign = 'direction' in row && row.direction === 'debit' ? -1 : 1
     return {
       ID: row.id, Дата: row.date, Операция: operation(row),
+      Статус: { posted: 'Проведено', planned: 'Запланировано', cancelled: 'Отменено' }[status],
+      'Начало услуги': row.serviceFrom ?? '', 'Конец услуги': row.serviceUntil ?? '',
       Хостер: (account && money.providerById.get(account.providerId)?.name) || '',
       Аккаунт: account?.name || row.providerAccountId, 'ID аккаунта': row.providerAccountId,
       'Внешний ID': 'direction' in row ? '' : row.externalId ?? '',

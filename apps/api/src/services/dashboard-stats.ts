@@ -3,7 +3,17 @@ import { notificationRepository } from '@cfdm/db/repositories/notifications'
 import { getDashboardSnapshot } from '@cfdm/db/repositories/snapshot'
 import { computeInventoryHealth, expiryStats } from '@cfdm/shared/utils/inventory-health'
 import { dashboardTotals, type RatesData } from '@cfdm/shared/utils/billing'
-import type { PaidUntilContext, PaidUntilVps } from '@cfdm/shared/utils/paid-until'
+import { vpsCoverage } from '@cfdm/shared/utils/coverage'
+import { localDateKey, type PaidUntilContext, type PaidUntilVps } from '@cfdm/shared/utils/paid-until'
+
+// Два запроса при открытии страницы используют один срез. Статусы и сроки считаем на время запроса.
+let latest: { key: string; snapshot: ReturnType<typeof getDashboardSnapshot> } | undefined
+
+export function dashboardSnapshot(now: Date, revision: string) {
+  const key = revision + localDateKey(now)
+  if (latest?.key !== key) latest = { key, snapshot: getDashboardSnapshot(now) }
+  return latest.snapshot
+}
 
 export function computeMinRunwayDays(
   vps: PaidUntilVps[],
@@ -15,8 +25,9 @@ export function computeMinRunwayDays(
 
 export function computeDashboardStats(
   snap = getDashboardSnapshot(), rates: RatesData | null = null, totals = dashboardTotals(snap, rates),
+  now = new Date(),
 ): DashboardStats {
-  const input = { ...snap, rates, now: new Date() }
+  const input = { ...snap, rates, now }
   const expiry = expiryStats(input)
   const issues = computeInventoryHealth(input, expiry)
   const monitored = snap.vps.filter((v) => v.status === 'active' && v.monitoringEnabled)
@@ -30,6 +41,7 @@ export function computeDashboardStats(
     providerCount: snap.providers.length,
     accountCount: snap.providerAccounts.length,
     ...totals,
+    coverage: vpsCoverage(snap, rates),
     monitoredVpsCount: monitored.length,
     downVpsCount: monitored.filter((v) => v.lastHealthStatus === 'down').length,
     failedNotificationCount: notificationRepository.countFailedSince(new Date(input.now.getTime() - 86_400_000), input.now),

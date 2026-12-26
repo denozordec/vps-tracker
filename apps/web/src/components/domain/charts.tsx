@@ -109,7 +109,7 @@ function ChartEmpty({ message }: { message: string }) {
 }
 
 /** Chart-15 Frame shell. Preview: https://reui.io/preview/base/chart-15 */
-function DashboardBarChart({
+export function DashboardBarChart({
   title,
   description,
   action,
@@ -589,8 +589,16 @@ const comparisonConfig = {
   prior: { label: 'Предыдущий период', color: 'color-mix(in oklch, var(--muted-foreground) 52%, var(--muted))' },
 }
 
+type ComparisonPeriod = Pick<ReturnType<typeof financeReport>['current'], 'start' | 'end' | 'total' | 'missing'> & {
+  expenses: { length: number }
+  months: { size: number }
+}
+
 export function ReportComparison({ report, currency, projectOnly }: {
-  report: ReturnType<typeof financeReport>
+  report: Pick<ReturnType<typeof financeReport>, 'change' | 'trend'> & {
+    current: ComparisonPeriod
+    previous: ComparisonPeriod | null
+  }
   currency: string
   projectOnly: boolean
 }) {
@@ -678,6 +686,14 @@ export function MonthlyTrendChart({ payments, settings, transactionValue, period
   const data = Array.from(byMonth, ([month, value]) => ({
     month, amount: roundMoney(value),
   })).sort((a, b) => a.month.localeCompare(b.month)).slice(-12)
+  return <ReportPaymentTrend data={data} period={period} baseCurrency={baseCurrency} />
+}
+
+export function ReportPaymentTrend({ data, period, baseCurrency }: {
+  data: { month: string; amount: number }[]
+  period: ReportsPeriod
+  baseCurrency: string
+}) {
   const trendConfig: ChartConfig = { amount: { label: 'Платежи', color: 'color-mix(in oklch, var(--chart-1) 76%, var(--muted-foreground))' } }
   const last = data.at(-1)
   const lastDate = last && new Date(last.month + '-01T12:00')

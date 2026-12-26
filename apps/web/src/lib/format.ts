@@ -5,6 +5,9 @@ import { convertCurrency, convertWithProviderRate, vpsTariffComparableDailyRate,
 import { COUNTRIES, COUNTRY_BY_CODE, COUNTRY_BY_NAME_RU } from '@cfdm/shared/geo'
 
 export { toIsoCurrency }
+export { canonicalPaymentType } from '@cfdm/shared/utils/finance'
+export { localDateKey } from '@cfdm/shared/utils/paid-until'
+export { paymentTypeLabel } from '@cfdm/shared/contracts/finance-journal'
 export {
   convertCurrency,
   convertVpsMonthlyBurnToBase,
@@ -83,28 +86,6 @@ export function getCountryFlagEmoji(country?: string): string {
 export function getCountryFlagEmojiByCode(code?: string): string {
   if (!code || code.length !== 2) return '🌐'
   return code.toUpperCase().split('').map((c) => String.fromCodePoint(127397 + c.charCodeAt(0))).join('')
-}
-
-const PAYMENT_TYPE_LABELS: Record<string, string> = {
-  direct_vps_payment: 'Прямой платеж за VPS',
-  provider_balance_topup: 'Пополнение баланса хостера',
-  topup: 'Пополнение баланса хостера',
-  daily_debit: 'Ежедневное списание',
-  monthly_debit: 'Ежемесячное списание',
-}
-
-/** Синонимы типов из разных API → единый ключ для отчётов и агрегации. */
-const PAYMENT_TYPE_CANONICAL: Record<string, string> = {
-  topup: 'provider_balance_topup',
-}
-
-export function canonicalPaymentType(type: string): string {
-  const key = String(type ?? '').trim()
-  return PAYMENT_TYPE_CANONICAL[key] ?? key
-}
-
-export function paymentTypeLabel(type: string): string {
-  return PAYMENT_TYPE_LABELS[type] ?? PAYMENT_TYPE_LABELS[canonicalPaymentType(type)] ?? type
 }
 
 const VPS_STATUS_LABELS: Record<string, string> = {
@@ -209,10 +190,6 @@ export function formatInProviderCurrency(
   if (!autoConvert) return formatCurrency(amount, currency)
   const converted = convertWithProviderRate(amount, currency, provider, appSettings, ratesData)
   return formatCurrency(converted.value, converted.currency)
-}
-
-export function localDateKey(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
 export function monthKey(dateString: string): string {

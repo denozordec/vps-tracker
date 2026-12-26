@@ -16,6 +16,7 @@ import {
   InvalidBackupError,
 } from '../services/backup-full.js'
 import { restartScheduler } from '../services/scheduler.js'
+import { clearRatesCache } from '../services/rates.js'
 import { requireGlobalAdmin } from '../plugins/space.js'
 
 /** Лимит тела для импорта бэкапа (Fastify default = 1 MiB → 413). */
@@ -77,13 +78,14 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
       }
       try {
         const data = payload as Record<string, unknown>
-        if (data.backupVersion === FULL_BACKUP_VERSION) {
-          importFullBackup(data.tables)
+        if (data.backupVersion === FULL_BACKUP_VERSION || data.backupVersion === 2) {
+          importFullBackup(data.tables, data.backupVersion)
         } else if ((data.backupVersion === 1 || data.backupVersion === undefined) && !('tables' in data)) {
           importJsonSnapshot(data)
         } else {
           throw new InvalidBackupError('Неподдерживаемая версия резервной копии')
         }
+        clearRatesCache()
         spacesRepository.getMain()
         restartScheduler()
         return { ok: true }
@@ -110,6 +112,7 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
       }
       try {
         reloadDatabaseFromBuffer(buf)
+        clearRatesCache()
         spacesRepository.getMain()
         restartScheduler()
         return { ok: true }

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { FxMode } from '@cfdm/shared/utils/finance'
 import { ArrowRightIcon, Building2Icon, ChevronRightIcon, CoinsIcon, FolderIcon, PercentIcon, ServerIcon } from 'lucide-react'
 
 import { Button } from '@cfdm/ui/components/button'
@@ -27,10 +28,11 @@ type Props = {
   report: ExpenseReport
   snapshot: DataSnapshot
   rates: RatesData | null
+  mode?: FxMode
   currency: string
 }
 
-function ChangeDetails({ group, report, snapshot, rates, currency, close }: Props & {
+function ChangeDetails({ group, report, snapshot, rates, mode, currency, close }: Props & {
   group: CostChange
   close: () => void
 }) {
@@ -78,7 +80,7 @@ function ChangeDetails({ group, report, snapshot, rates, currency, close }: Prop
           })}
         </div>
       </SheetContent>
-      <TransactionSheet row={selected} snapshot={snapshot} rates={rates} onClose={() => setSelected(null)} />
+      <TransactionSheet row={selected} snapshot={snapshot} rates={rates} mode={mode} onClose={() => setSelected(null)} />
     </Sheet>
   )
 }

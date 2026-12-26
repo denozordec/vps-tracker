@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, isNotNull, isNull, or } from 'drizzle-orm'
 import { getDb, getSqlite, schema } from '../index.js'
 import { generateId } from './utils.js'
 import {
@@ -38,6 +38,9 @@ const SPACE_DATA_TABLES = [
   'tariff_sync_options',
   'topology_diagrams',
   'vps_domains',
+  'financial_plans',
+  'vps_tariff_history',
+  'fx_rates',
   'balance_ledger',
   'payments',
   'vps',
@@ -445,13 +448,22 @@ export const spacesRepository = {
   },
 }
 
+// Keep the grant for restore, but suspend both reads and writes while its owner is in trash.
+function incomingGrants(toSpaceId: string, vpsId?: string) {
+  const { spaces, vpsGrants, vps } = schema
+  return getDb().select(getTableColumns(vpsGrants)).from(vpsGrants)
+    .innerJoin(spaces, eq(spaces.id, vpsGrants.fromSpaceId))
+    .innerJoin(vps, and(eq(vps.id, vpsGrants.vpsId), eq(vps.spaceId, vpsGrants.fromSpaceId)))
+    .where(and(
+      eq(vpsGrants.toSpaceId, toSpaceId),
+      or(isNull(spaces.deletedAt), eq(spaces.deletedAt, '')),
+      vpsId === undefined ? undefined : eq(vpsGrants.vpsId, vpsId),
+    ))
+}
+
 export const vpsGrantsRepository = {
   listToSpace(toSpaceId: string): VpsGrantRow[] {
-    return getDb()
-      .select()
-      .from(schema.vpsGrants)
-      .where(eq(schema.vpsGrants.toSpaceId, toSpaceId))
-      .all()
+    return incomingGrants(toSpaceId).all()
   },
 
   listFromSpace(fromSpaceId: string): VpsGrantRow[] {
@@ -532,6 +544,6 @@ export const vpsGrantsRepository = {
   },
 
   getGrantInCurrentSpace(vpsId: string): VpsGrantRow | undefined {
-    return this.getForVpsToSpace(vpsId, getCurrentSpaceId())
+    return incomingGrants(getCurrentSpaceId(), vpsId).get()
   },
 }

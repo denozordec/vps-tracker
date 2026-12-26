@@ -3,13 +3,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, useMemo, useEffect } from 'react'
 import { PlusIcon, GlobeIcon, UserRoundIcon, FolderKanbanIcon, CpuIcon, CircleDotIcon, CreditCardIcon, MapPinIcon, CalendarIcon, ActivityIcon, Share2Icon } from 'lucide-react'
 import { toast } from 'sonner'
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, inventoryDomainsQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { vpsCoverage } from '@cfdm/shared/utils/coverage'
 import { api, ApiError } from '@/lib/api-client'
 import type { VpsFormValues } from '@/lib/schemas'
 import { effectiveVpsTariffCurrency, formatInProviderCurrency, environmentLabel, vpsTariffRateAmount, vpsTariffComparableDailyRate, convertWithProviderRate, localDateKey } from '@/lib/format'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@cfdm/ui/components/button'
+import { Skeleton } from '@cfdm/ui/components/skeleton'
+import { Alert, AlertDescription, AlertTitle } from '@cfdm/ui/components/alert'
 import { ServerIdentity, ServiceStatus, Availability, ServerTerm, InventoryTitle } from '@/components/domain/vps-inventory'
 import { canEditVps, visibleSelection, vpsUpdatePayload } from '@/lib/vps-inventory'
 import '@/styles/vps-inventory.css'
@@ -38,7 +41,7 @@ import { VpsBulkToolbar } from '@/components/domain/vps-bulk-toolbar'
 import { VpsDomainsCell, UnmatchedDomainsBanner } from '@/components/integrations/vps-domains-cell'
 import { VpsAccessSheet } from '@/components/vps-access-sheet'
 
-import type { Vps } from '@/types/entities'
+import type { Vps, VpsDomain } from '@/types/entities'
 import { providerByIdMap, accountSelectLabel } from '@/lib/billmanager'
 import { COUNTRIES, COUNTRY_BY_NAME_RU, buildCityOptions } from '@cfdm/shared/geo'
 import { paidUntilDates } from '@/lib/paid-until'
@@ -55,8 +58,6 @@ const vpsSearchSchema = z.object({
 
 export const Route = createFileRoute('/_auth/vps')({
   validateSearch: (search) => vpsSearchSchema.parse(search),
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: VpsPage,
 })
 
@@ -72,7 +73,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { health, edit, project: projectSearch, provider } = Route.useSearch()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [defaultValues, setDefaultValues] = useState<VpsFormValues>(EMPTY_FORM)
@@ -222,11 +223,12 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     })
   }, [snapshot?.serverProjects, projectNameOptions])
 
-  const week = useMemo(() => expiry && snapshot ? expiryWeek(snapshot, ratesData, new Date()) : null,
-    [snapshot, ratesData, expiry])
+  const week = useMemo(() => expiry && snapshot ? expiryWeek(snapshot, ratesData, new Date(dataUpdatedAt)) : null,
+    [snapshot, ratesData, expiry, dataUpdatedAt])
   const expiringVps = useMemo(() => week?.rows.map(row => row.vps), [week])
   const dates = useMemo(() => week ? new Map(week.rows.map(row => [row.vps.id, row.date])) :
-    snapshot && paidUntilDates({ ...snapshot, rates: ratesData }), [week, snapshot, ratesData])
+    snapshot && paidUntilDates({ ...snapshot, rates: ratesData, now: new Date(dataUpdatedAt) }),
+    [week, snapshot, ratesData, dataUpdatedAt])
   const statusCandidates = useMemo(() => {
     if (expiringVps) return applyVpsFilters(expiringVps, filters, dates)
     const now = new Date()
@@ -242,6 +244,10 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
         const noCur = !(v.currency || '').trim()
         return noMoney || noCur
       })
+    } else if (health === 'missing-fx' || health === 'missing-currency') {
+      const { missing } = vpsCoverage(snapshot, ratesData)
+      const ids = new Set(health === 'missing-fx' ? missing.fx : missing.currency)
+      rows = rows.filter(v => ids.has(v.id))
     } else if (health === 'paid-overdue') {
       rows = rows.filter((v) => {
         if (v.status !== 'active') return false
@@ -250,7 +256,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
       })
     }
     return rows
-  }, [snapshot, filters, health, dates, expiringVps])
+  }, [snapshot, filters, health, dates, expiringVps, ratesData])
 
   const filteredVps = useMemo(
     () => week && funding !== 'all'
@@ -342,6 +348,20 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     loadStoredColumnVisibility(visibilityKey) ?? { domains: false, specs: false, health: false,
       ...(expiry ? { status: false, location: false } : {}) },
   )
+  const domains = useQuery({
+    ...inventoryDomainsQueryOptions(),
+    enabled: !!snapshot && (columnVisibility.domains !== false || (!expiry && !!settings?.integrationEnabled)),
+  })
+  const domainsByVps = useMemo(() => {
+    const groups = new Map<string, VpsDomain[]>()
+    for (const row of domains.data ?? []) {
+      if (!row.vpsId) continue
+      const group = groups.get(row.vpsId) ?? []
+      group.push(row)
+      groups.set(row.vpsId, group)
+    }
+    return groups
+  }, [domains.data])
 
   useEffect(() => {
     setColumnVisibility((prev) => ({ ...customColumnVisibility, ...prev }))
@@ -388,14 +408,9 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
       size: 194,
       header: 'Домены',
       icon: GlobeIcon,
-      sortValue: (v) =>
-        (snapshot?.vpsDomains ?? [])
-          .filter((d) => d.vpsId === v.id)
-          .map((d) => d.fqdn)
-          .join(', '),
-      cell: (v) => (
-        <VpsDomainsCell domains={(snapshot?.vpsDomains ?? []).filter((d) => d.vpsId === v.id)} />
-      ),
+      sortValue: v => domainsByVps.get(v.id)?.map(d => d.fqdn).join(', ') ?? '',
+      cell: v => domains.isLoading ? <Skeleton className="h-4 w-24" /> :
+        <VpsDomainsCell domains={domainsByVps.get(v.id) ?? []} />,
     },
     {
       key: 'account',
@@ -558,6 +573,8 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     customFieldDefs,
     deleteMutation,
     dates,
+    domainsByVps,
+    domains.isLoading,
     columnVisibility.health,
     week,
   ])
@@ -580,8 +597,16 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
         }
       />
 
-      {!expiry && snapshot?.vpsDomains?.length ? (
-        <UnmatchedDomainsBanner domains={snapshot.vpsDomains} />
+      {domains.isError && (
+        <Alert variant="destructive">
+          <AlertTitle>Не удалось загрузить домены VPS</AlertTitle>
+          <AlertDescription>
+            <Button size="sm" variant="outline" onClick={() => domains.refetch()}>Повторить</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {!expiry && domains.data?.length ? (
+        <UnmatchedDomainsBanner domains={domains.data} />
       ) : null}
 
       <QueryState
@@ -671,6 +696,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
                 toolbarExtra={filters.groupByProject ? undefined : filtersToolbar}
                 title={section.label ? section.label + ' · ' + section.items.length : undefined}
                 pagination={!filters.groupByProject || section.items.length > 10}
+                pageResetKey={JSON.stringify([filters, health, funding])}
                 columns={columnDefFromDataGrid(columns)}
                 data={section.items}
                 getRowId={(v) => v.id}

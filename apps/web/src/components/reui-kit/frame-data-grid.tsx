@@ -162,6 +162,15 @@ export interface FrameDataGridProps<TData extends object> {
   onRowClick?: (row: TData) => void
   /** Включить пагинацию. По умолчанию true. */
   pagination?: boolean
+  /** Для обновляемых списков сбрасываем страницу только при смене фильтров. */
+  pageResetKey?: string
+  server?: {
+    rowCount: number
+    pagination: PaginationState
+    sorting: SortingState
+    onPaginationChange: OnChangeFn<PaginationState>
+    onSortingChange: OnChangeFn<SortingState>
+  }
   /** Размер страницы. По умолчанию 10. */
   pageSize?: number
   /** Footer-контент (итоги). */
@@ -251,7 +260,7 @@ export function DataGridPaginationBar({ sizes }: { sizes?: number[] }) {
 
 function FrameDataGridBody<TData extends object>({
   table,
-  data,
+  recordCount,
   emptyTitle,
   onRowClick,
   dense,
@@ -265,7 +274,7 @@ function FrameDataGridBody<TData extends object>({
   tableWidth,
 }: {
   table: DataGridTableInstance<TData>
-  data: TData[]
+  recordCount: number
   emptyTitle: string
   onRowClick?: (row: TData) => void
   dense: boolean
@@ -294,7 +303,7 @@ function FrameDataGridBody<TData extends object>({
   return (
     <DataGrid
       table={table}
-      recordCount={data.length}
+      recordCount={recordCount}
       onRowClick={onRowClick}
       emptyMessage={emptyTitle}
       tableLayout={kitDataGridTableLayout({
@@ -341,6 +350,8 @@ export function FrameDataGrid<TData extends object>({
   emptyAction,
   onRowClick,
   pagination,
+  pageResetKey,
+  server,
   pageSize = 10,
   footerContent,
   dense = true,
@@ -398,6 +409,19 @@ export function FrameDataGrid<TData extends object>({
   }, [pageSize, showPagination])
 
   useEffect(() => {
+    if (pageResetKey === undefined) return
+    setPaginationState(p => p.pageIndex ? { ...p, pageIndex: 0 } : p)
+  }, [pageResetKey])
+
+  useEffect(() => {
+    if (pageResetKey === undefined) return
+    setPaginationState(p => {
+      const last = Math.max(0, Math.ceil(data.length / p.pageSize) - 1)
+      return p.pageIndex > last ? { ...p, pageIndex: last } : p
+    })
+  }, [data.length, pageResetKey])
+
+  useEffect(() => {
     if (isColumnVisibilityControlled || !columnVisibilityStorageKey) return
     localStorage.setItem(columnVisibilityStorageKey, JSON.stringify(columnVisibility))
   }, [columnVisibility, columnVisibilityStorageKey, isColumnVisibilityControlled])
@@ -452,15 +476,19 @@ export function FrameDataGrid<TData extends object>({
     data,
     columns: tableColumns,
     state: {
-      sorting,
-      pagination: paginationState,
+      sorting: server?.sorting ?? sorting,
+      pagination: server?.pagination ?? paginationState,
       columnVisibility,
       expanded,
       ...(enablePinning ? { columnPinning } : {}),
       ...(enableRowSelection ? { rowSelection: controlledSelection ? rowSelection : internalSelection } : {}),
     },
-    onSortingChange: setSorting,
-    onPaginationChange: setPaginationState,
+    manualSorting: !!server,
+    manualPagination: !!server,
+    rowCount: server?.rowCount,
+    onSortingChange: server?.onSortingChange ?? setSorting,
+    onPaginationChange: server?.onPaginationChange ?? setPaginationState,
+    autoResetPageIndex: !server && pageResetKey === undefined,
     onExpandedChange: setExpanded,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: enableRowSelection
@@ -534,7 +562,7 @@ export function FrameDataGrid<TData extends object>({
         <FramePanel className="p-0 shadow-none!">
           <FrameDataGridBody
             table={table}
-            data={data}
+            recordCount={server?.rowCount ?? data.length}
             emptyTitle={emptyTitle}
             onRowClick={onRowClick}
             dense={dense || compact}

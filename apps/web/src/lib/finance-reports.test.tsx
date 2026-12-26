@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
+import { FinanceCoverage } from '@/components/domain/finance-coverage'
 import { expect, it } from 'vitest'
 import { MonthlyTrendChart, PaymentsPieChart, ReportComparison, ReportPie } from '@/components/domain/charts'
 import { snapshotFixture } from '@/test/snapshot'
@@ -8,6 +9,15 @@ import { financeReport, financeReportRows } from './finance-reports'
 import { formatCurrency, localDateKey } from './format'
 
 const today = new Date(2026, 2, 15)
+
+it('считает покрытие по выбранным активным VPS и не показывает 100% на пустом списке', () => {
+  const data = snapshotFixture()
+  const vps = data.vps.slice(0, 3)
+  const render = () => renderToStaticMarkup(<FinanceCoverage snapshot={{ ...data, vps }} rates={null} />)
+  expect(render()).toContain('3 из 3 VPS · 100%')
+  vps.length = 0
+  expect(render()).toContain('Нет активных VPS')
+})
 
 async function fixture() {
   const data: DataSnapshot = snapshotFixture()
@@ -20,6 +30,18 @@ async function fixture() {
   data.balanceLedger = []
   return { data, payment }
 }
+
+it('использует сохранённый курс в отчёте и CSV даже при изменении ставки хостера', async () => {
+  const { data, payment } = await fixture()
+  Object.assign(payment, { currency: 'USD', fxRate: 90, fxBase: 'RUB', fxDate: payment.date, fxSource: 'provider' })
+  Object.assign(data.providers[0], { usdRate: '110' })
+  const report = financeReport(data, transactionAmounts(data, null, 'historical'), data.vps, false, '3m', today)
+  expect(report.current.total).toBe(900)
+  expect(financeReportRows(report.operations, 'RUB')).toMatchObject([
+    { Курс: 90, 'Расчёт курса': 'На дату операции', 'Сумма в RUB': 900 },
+  ])
+  expect(transactionAmounts(data, null).transactionValue(payment)).toBe(1100)
+})
 
 it('сравнивает равные части календарных периодов и исключает будущие операции', async () => {
   const { data, payment } = await fixture()

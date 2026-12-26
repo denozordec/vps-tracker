@@ -26,7 +26,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from '@cfdm/ui/components/command'
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions } from '@/queries/snapshot'
 import { providerByIdMap } from '@/lib/billmanager'
 import { TruncatedText } from '@/components/truncated-text'
 
@@ -37,7 +37,7 @@ interface GlobalSearchProps {
 
 export function GlobalSearch({ open, onOpenChange }: GlobalSearchProps) {
   const navigate = useNavigate()
-  const { data: snapshot } = useQuery({ ...snapshotQueryOptions(), enabled: open })
+  const { data: snapshot } = useQuery({ ...inventoryQueryOptions(), enabled: open })
   const providerById = snapshot ? providerByIdMap(snapshot.providers) : new Map()
 
   const go = (to: string, search?: Record<string, string>) => {

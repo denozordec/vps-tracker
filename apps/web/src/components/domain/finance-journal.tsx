@@ -9,7 +9,7 @@ import { DataHint } from '@/components/data-hint'
 import type { DataGridColumn } from '@/components/data-grid-types'
 import { accountSelectLabel } from '@/lib/billmanager'
 import type { transactionAmounts } from '@/lib/chart-analytics'
-import { canonicalPaymentType, formatCurrency, paymentTypeLabel } from '@/lib/format'
+import { canonicalPaymentType, formatCurrency, localDateKey, paymentTypeLabel } from '@/lib/format'
 import { calendarDate } from '@/lib/paid-until'
 import type { BalanceLedgerRow, Payment } from '@/types/entities'
 import '@/styles/finance-journal.css'
@@ -65,7 +65,11 @@ export function journalColumns<T extends Entry>(
   return [
     {
       key: 'date', header: 'Дата', icon: CalendarIcon, size: 94,
-      cell: row => <time className="tabular-nums" dateTime={row.date}>{journalDate(row.date)}</time>,
+      cell: row => <>
+        <time className="tabular-nums" dateTime={row.date}>{journalDate(row.date)}</time>
+        {'status' in row && row.status === 'planned' && row.date < localDateKey() &&
+          <span className="block text-xs text-destructive">Просрочено</span>}
+      </>,
     },
     {
       key: 'type', header: 'Операция', icon: TagIcon, size: 146, enableHiding: false,

@@ -52,6 +52,8 @@ type SimpleGridPassthrough<T extends object> = Pick<
   | 'inventory'
   | 'onRowClick'
   | 'pagination'
+  | 'pageResetKey'
+  | 'server'
   | 'footerContent'
   | 'dense'
   | 'initialSorting'
@@ -183,6 +185,8 @@ function ResourcePageSimple<T extends object>({
   pinLastColumn = false,
   onRowClick,
   pagination,
+  pageResetKey,
+  server,
   footerContent,
   dense,
   initialSorting,
@@ -232,6 +236,8 @@ function ResourcePageSimple<T extends object>({
         enableRowSelection={enableRowSelection}
         onRowClick={onRowClick}
         pagination={pagination}
+        pageResetKey={pageResetKey}
+        server={server}
         footerContent={footerContent}
         dense={dense}
         initialSorting={initialSorting}

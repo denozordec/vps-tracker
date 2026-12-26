@@ -7,6 +7,7 @@ function formatDependencyMessage(deps: ReturnType<typeof providerAccountsReposit
   if (deps.vps) parts.push(`VPS: ${deps.vps}`)
   if (deps.payments) parts.push(`платежи: ${deps.payments}`)
   if (deps.balanceLedger) parts.push(`журнал баланса: ${deps.balanceLedger}`)
+  if (deps.financialPlans) parts.push(`плановые операции: ${deps.financialPlans}`)
   if (deps.activeTariffs) parts.push(`тарифы: ${deps.activeTariffs}`)
   if (deps.syncLog) parts.push(`записи синка: ${deps.syncLog}`)
   return parts.length ? `Аккаунт используется (${parts.join(', ')})` : 'Аккаунт используется связанными записями'
@@ -46,6 +47,7 @@ export const providerAccountsRoutes: FastifyPluginAsync = async (app) => {
       dependencies.vps +
       dependencies.payments +
       dependencies.balanceLedger +
+      dependencies.financialPlans +
       dependencies.activeTariffs +
       dependencies.syncLog
     if (total > 0) {

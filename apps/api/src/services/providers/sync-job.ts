@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { getDb, schema, getCurrentSpaceId } from '@cfdm/db'
+import { getDb, schema, getCurrentSpaceId, withFinanceSource } from '@cfdm/db'
 
 import type { ProviderAdapter, SyncResult } from './types.js'
 
@@ -63,7 +63,7 @@ async function runAccountSyncLocked(
     .run()
 
   try {
-    const result = await adapter.syncAccount(account, opts)
+    const result = await withFinanceSource('sync', () => adapter.syncAccount(account, opts))
     const summaryPayload = {
       ...(result.syncSummary || {}),
       vpsCount: result.vpsCount,

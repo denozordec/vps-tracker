@@ -66,7 +66,7 @@ export function SpaceSwitcher() {
   function selectSpace(space: SpaceDto) {
     if (space.id === currentId) return
     setSpaceId(space.id)
-    void qc.invalidateQueries({ queryKey: snapshotKeys.all })
+    void qc.invalidateQueries({ queryKey: snapshotKeys.space(space.id) })
     void qc.invalidateQueries({ queryKey: spacesKeys.all })
     toast.success(`Пространство: ${space.name}`)
   }

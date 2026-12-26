@@ -25,6 +25,7 @@ export interface HealthProviderAccount {
 }
 
 export interface HealthBalanceLedgerRow {
+  date?: string | null
   providerAccountId?: string | null
   direction?: string | null
   amount?: number | string | null
@@ -64,8 +65,9 @@ function balanceMismatch(account: HealthProviderAccount, ledger?: number): boole
 export function accountHasApiLedgerMismatch(
   account: HealthProviderAccount,
   balanceLedger: HealthBalanceLedgerRow[],
+  now = new Date(),
 ): boolean {
-  return balanceMismatch(account, ledgerBalances([account], balanceLedger).get(account.id))
+  return balanceMismatch(account, ledgerBalances([account], balanceLedger, now).get(account.id))
 }
 
 export function lastOkSyncFinishedAt(
@@ -159,7 +161,7 @@ export function computeInventoryHealth(input: InventoryHealthInput, expiry = exp
     })
   }
 
-  const mismatchAccounts = getBalanceMismatchAccountIds(providerAccounts, balanceLedger)
+  const mismatchAccounts = getBalanceMismatchAccountIds(providerAccounts, balanceLedger, now)
   if (mismatchAccounts.length) {
     issues.push({
       key: 'balance-mismatch',
@@ -203,7 +205,8 @@ export function getStaleSyncAccountIds(
 export function getBalanceMismatchAccountIds(
   providerAccounts: HealthProviderAccount[],
   balanceLedger: HealthBalanceLedgerRow[],
+  now = new Date(),
 ): string[] {
-  const balances = ledgerBalances(providerAccounts, balanceLedger)
+  const balances = ledgerBalances(providerAccounts, balanceLedger, now)
   return providerAccounts.filter((a) => balanceMismatch(a, balances.get(a.id))).map((a) => a.id)
 }

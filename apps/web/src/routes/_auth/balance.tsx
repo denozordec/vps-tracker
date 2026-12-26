@@ -5,7 +5,9 @@ import { useMemo, useState } from 'react'
 import { PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { savePlan, useJournal } from '@/queries/finance-journal'
+import { useSpaceId } from '@/lib/space'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
 import { JournalTable } from '@/components/domain/journal-table'
@@ -26,7 +28,7 @@ import { formatCurrency } from '@/lib/format'
 export const Route = createFileRoute('/_auth/balance')({
   validateSearch: search => ledgerSearch.parse(search),
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
+    queryClient.ensureQueryData(inventoryQueryOptions()),
   component: BalancePage,
 })
 
@@ -34,7 +36,10 @@ function BalancePage() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { spaceId } = useSpaceId()
+  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions(spaceId))
+  const journal = useJournal<BalanceLedgerRow>('balance-ledger', search, !search.view)
+  const planned = !search.view && search.status === 'planned'
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
   const money = useMemo(
@@ -42,13 +47,18 @@ function BalancePage() {
     [snapshot, ratesData],
   )
   const [open, setOpen] = useState(false)
+  const [editId, setEditId] = useState<string>()
   const [formDefaults, setFormDefaults] = useState<BalanceLedgerFormValues>(balanceEntryFormDefaults())
 
   const addMut = useMutation({
-    mutationFn: (r: BalanceLedgerFormValues) => api.create('balanceLedger', r as unknown as BalanceLedgerRow),
+    mutationFn: async (r: BalanceLedgerFormValues) => {
+      if (planned) return savePlan('ledger', r, editId)
+      return editId ? api.update<BalanceLedgerRow>('balanceLedger', editId, r)
+        : api.create('balanceLedger', r as unknown as BalanceLedgerRow)
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['snapshot'] })
-      toast.success('Запись добавлена', { position: 'bottom-right' })
+      toast.success(planned ? 'План сохранён' : 'Запись сохранена', { position: 'bottom-right' })
       setOpen(false)
     },
     onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : 'Ошибка'),
@@ -63,6 +73,7 @@ function BalancePage() {
   })
 
   const openCreate = () => {
+    setEditId(undefined)
     const { providerAccountId, currency } = journalContext(snapshot, search.view ? {} : search)
     setFormDefaults({
       ...balanceEntryFormDefaults(providerAccountId), currency,
@@ -71,10 +82,19 @@ function BalancePage() {
     setOpen(true)
   }
 
+  const openEdit = (row: BalanceLedgerRow) => {
+    setEditId(row.id)
+    setFormDefaults({
+      date: row.date.slice(0, 10), amount: row.amount, currency: money.transactionCurrency(row),
+      providerAccountId: row.providerAccountId, direction: row.direction, note: row.note ?? '',
+      serviceFrom: row.serviceFrom, serviceUntil: row.serviceUntil,
+    })
+    setOpen(true)
+  }
+
   const reconciliation = search.view === 'reconcile'
   const accounts = useMemo(() => snapshot ? balanceReconciliation(snapshot) : [], [snapshot])
   const mismatches = accounts.filter(a => a.status === 'mismatch').length
-  const rows = snapshot?.balanceLedger ?? []
 
   return (
     <CrudListPage
@@ -93,9 +113,9 @@ function BalancePage() {
         />} />
       }
       actions={
-        <Button size="sm" onClick={openCreate}>
+        (reconciliation || search.status !== 'cancelled') && <Button size="sm" onClick={openCreate}>
           <PlusIcon data-icon="inline-start" />
-          Добавить<span className="max-[380px]:sr-only"> запись</span>
+          {planned ? 'Запланировать' : 'Добавить'}<span className="max-[380px]:sr-only"> запись</span>
         </Button>
       }
       data={snapshot}
@@ -104,18 +124,11 @@ function BalancePage() {
       error={error}
       onRetry={() => refetch()}
       skeleton={<TableSkeleton />}
-      empty={!reconciliation && rows.length === 0}
-      emptyTitle="Записей нет"
-      emptyDescription="Добавьте движение по балансу аккаунта"
-      emptyAction={
-        <Button onClick={openCreate}>
-          <PlusIcon data-icon="inline-start" />
-          Добавить запись
-        </Button>
-      }
       sheet={
         snapshot ? (
           <BalanceEntrySheet
+            planned={planned}
+            editing={!!editId}
             open={open}
             onOpenChange={setOpen}
             defaultValues={formDefaults}
@@ -131,10 +144,12 @@ function BalancePage() {
         <BalanceReconciliation snapshot={data} rates={ratesData}
           onOpenLedger={account => void navigate({ search: { account } })} />
       ) : (
-        <JournalTable ledger entries={data.balanceLedger} snapshot={data} rates={ratesData} money={money}
+        <JournalTable key={spaceId} ledger journal={journal} editPlan={openEdit} snapshot={data} rates={ratesData} money={money}
           filters={search} onFilters={next => void navigate({ search: ledgerSearch.parse(next), replace: true, resetScroll: false })}
-          actions={row => (
+          actions={(row, extra) => (
             <RowActions
+              extra={extra}
+              onEdit={() => openEdit(row)}
               onDelete={() => delMut.mutate(row.id)}
               deleteTitle="Удалить запись?"
               deleteDescription={`${row.direction === 'credit' ? 'Приход' : 'Списание'} · ${formatCurrency(row.amount, money.transactionCurrency(row))} · ${journalDate(row.date)}`}
