@@ -1,10 +1,15 @@
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { getDb, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
 import { generateId } from './utils.js'
 import { resolveOrCreateProject, getProjectNameById } from './projects.js'
 
 type VpsRow = typeof schema.vps.$inferSelect
+
+export interface VpsDeleteDependencies {
+  payments: string[]
+  balanceLedger: string[]
+}
 
 export type VpsDto = Omit<VpsRow, 'additionalIps' | 'userOverrides' | 'projectId' | 'monitoringEnabled' | 'backupEnabled' | 'dailyRate' | 'monthlyRate'> & {
   additionalIps: string[]
@@ -45,30 +50,21 @@ const USER_OVERRIDABLE_FIELDS = [
   'backupEnabled',
 ] as const
 
-function normNum(v: unknown): number | null {
-  if (v === '' || v == null) return null
-  const n = Number(v)
-  return Number.isFinite(n) ? n : null
+function parseStringArray(value: string | null): string[] {
+  try {
+    const parsed: unknown = value ? JSON.parse(value) : []
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []
+  } catch {
+    return []
+  }
 }
 
 function toDto(row: VpsRow | undefined): VpsDto | undefined {
   if (!row) return undefined
-  let additionalIps: string[] = []
-  try {
-    additionalIps = row.additionalIps ? JSON.parse(row.additionalIps) : []
-  } catch {
-    additionalIps = []
-  }
-  let userOverrides: string[] = []
-  try {
-    userOverrides = row.userOverrides ? JSON.parse(row.userOverrides) : []
-  } catch {
-    userOverrides = []
-  }
   return {
     ...row,
-    additionalIps,
-    userOverrides,
+    additionalIps: parseStringArray(row.additionalIps),
+    userOverrides: parseStringArray(row.userOverrides),
     projectId: row.projectId ?? '',
     monitoringEnabled: Boolean(row.monitoringEnabled),
     backupEnabled: Boolean(row.backupEnabled),
@@ -228,104 +224,66 @@ export const vpsRepository = {
 
   update(id: string, input: VpsInput): VpsDto | undefined {
     const db = getDb()
-    const existing = getDb()
-      .select()
-      .from(schema.vps)
-      .where(and(eq(schema.vps.id, id), spaceFilter()))
-      .get()
+    const existing = db.select().from(schema.vps).where(and(eq(schema.vps.id, id), spaceFilter())).get()
     if (!existing) return undefined
 
-    let userOverrides: string[] = []
-    try {
-      userOverrides = existing.userOverrides ? JSON.parse(existing.userOverrides) : []
-    } catch {
-      userOverrides = []
+    // Drizzle skips undefined columns. Convert explicit clears to the stored representation.
+    const changes: Partial<VpsRow> = {
+      ip: input.ip,
+      ipv6: input.ipv6,
+      additionalIps: JSON.stringify(input.additionalIps),
+      dns: input.dns,
+      providerId: input.providerId === '' ? null : input.providerId,
+      providerAccountId: input.providerAccountId === '' ? null : input.providerAccountId,
+      country: input.country,
+      city: input.city,
+      datacenter: input.datacenter,
+      os: input.os,
+      vcpu: input.vcpu,
+      ramGb: input.ramGb,
+      diskGb: input.diskGb,
+      diskType: input.diskType,
+      virtualization: input.virtualization,
+      bandwidthTb: input.bandwidthTb,
+      sshPort: input.sshPort,
+      rootUser: input.rootUser,
+      purpose: input.purpose,
+      environment: input.environment,
+      monitoringEnabled: input.monitoringEnabled === undefined ? undefined : boolToInt(input.monitoringEnabled),
+      backupEnabled: input.backupEnabled === undefined ? undefined : boolToInt(input.backupEnabled),
+      status: input.status,
+      tariffType: input.tariffType,
+      currency: input.currency,
+      dailyRate: input.dailyRate === undefined ? undefined : numOrNull(input.dailyRate),
+      monthlyRate: input.monthlyRate === undefined ? undefined : numOrNull(input.monthlyRate),
+      createdAt: input.createdAt,
+      paidUntil: input.paidUntil,
+      notes: input.notes,
+      customData: input.customData === undefined ? undefined : serializeCustomData(input.customData),
     }
-    const clearOverrides = input.userOverrides === 'clear'
-    if (clearOverrides) userOverrides = []
-
-    const additionalIps = Array.isArray(input.additionalIps) ? JSON.stringify(input.additionalIps) : '[]'
-
-    let projectOut = existing.project ?? ''
-    let projectIdOut = existing.projectId ?? ''
     if (input.project !== undefined) {
-      const r = projectColumnsForSave(input.project)
-      projectOut = r.project
-      projectIdOut = r.projectId
+      const { project, projectId } = projectColumnsForSave(input.project)
+      changes.project = project
+      changes.projectId = projectId || null
     } else if (input.projectId !== undefined) {
-      if (!input.projectId) {
-        projectOut = ''
-        projectIdOut = ''
-      } else {
-        projectOut = getProjectNameById(input.projectId)
-        projectIdOut = input.projectId
-      }
+      changes.project = input.projectId ? getProjectNameById(input.projectId) : ''
+      changes.projectId = input.projectId || null
     }
 
-    if (!clearOverrides) {
-      for (const f of USER_OVERRIDABLE_FIELDS) {
-        if (f === 'project') {
-          const projectChanged =
-            String(projectOut ?? '') !== String(existing.project ?? '') ||
-            String(projectIdOut ?? '') !== String(existing.projectId ?? '')
-          if (projectChanged && !userOverrides.includes('project')) {
-            userOverrides.push('project')
-          }
-          continue
-        }
-        const newVal = (input as Record<string, unknown>)[f]
-        const oldVal = (existing as Record<string, unknown>)[f]
-        const changed =
-          f === 'dailyRate' || f === 'monthlyRate'
-            ? normNum(newVal) !== normNum(oldVal)
-            : String(newVal ?? '') !== String(oldVal ?? '')
-        if (changed && !userOverrides.includes(f)) {
-          userOverrides.push(f)
+    const overrides = new Set(parseStringArray(existing.userOverrides))
+    if (input.userOverrides === 'clear') {
+      overrides.clear()
+    } else {
+      for (const field of USER_OVERRIDABLE_FIELDS) {
+        if (changes[field] === undefined) continue
+        if (changes[field] !== existing[field] || (field === 'project' && changes.projectId !== existing.projectId)) {
+          overrides.add(field)
         }
       }
     }
-    const userOverridesJson = JSON.stringify([...new Set(userOverrides)])
 
     db.update(schema.vps)
-      .set({
-        ip: input.ip ?? '',
-        ipv6: input.ipv6 ?? '',
-        additionalIps,
-        dns: input.dns ?? '',
-        providerId: input.providerId || null,
-        providerAccountId: input.providerAccountId || null,
-        country: input.country ?? '',
-        city: input.city ?? '',
-        datacenter: input.datacenter ?? '',
-        os: input.os ?? '',
-        vcpu: input.vcpu ?? 0,
-        ramGb: input.ramGb ?? 0,
-        diskGb: input.diskGb ?? 0,
-        diskType: input.diskType ?? '',
-        virtualization: input.virtualization ?? '',
-        bandwidthTb: input.bandwidthTb ?? 0,
-        sshPort: input.sshPort ?? 22,
-        rootUser: input.rootUser ?? '',
-        purpose: input.purpose ?? '',
-        environment: input.environment ?? '',
-        project: projectOut,
-        projectId: projectIdOut || null,
-        monitoringEnabled: boolToInt(input.monitoringEnabled),
-        backupEnabled: boolToInt(input.backupEnabled),
-        status: input.status ?? 'active',
-        tariffType: input.tariffType ?? '',
-        currency: input.currency ?? '',
-        dailyRate: numOrNull(input.dailyRate),
-        monthlyRate: numOrNull(input.monthlyRate),
-        createdAt: input.createdAt ?? '',
-        paidUntil: input.paidUntil ?? '',
-        notes: input.notes ?? '',
-        userOverrides: userOverridesJson,
-        spaceId: existing.spaceId,
-        ...(input.customData !== undefined
-          ? { customData: serializeCustomData(input.customData) }
-          : {}),
-      })
+      .set({ ...changes, userOverrides: JSON.stringify([...overrides]) })
       .where(and(eq(schema.vps.id, id), eq(schema.vps.spaceId, existing.spaceId)))
       .run()
     return this.get(id)
@@ -412,40 +370,44 @@ export const vpsRepository = {
     return this.getAnySpace(id)
   },
 
-  delete(id: string): boolean {
-    const existing = getDb()
-      .select()
-      .from(schema.vps)
-      .where(and(eq(schema.vps.id, id), spaceFilter()))
-      .get()
-    if (!existing) return false
-    const r = getDb()
-      .delete(schema.vps)
-      .where(and(eq(schema.vps.id, id), eq(schema.vps.spaceId, existing.spaceId)))
-      .run()
-    return r.changes > 0
+  delete(id: string): boolean | VpsDeleteDependencies {
+    const result = this.bulkDelete([id])
+    return typeof result === 'number' ? result > 0 : result
   },
 
   bulkStatus(ids: string[], status: string): number {
-    const spaceId = getCurrentSpaceId()
-    const owned = getDb()
-      .select({ id: schema.vps.id })
-      .from(schema.vps)
-      .where(and(inArray(schema.vps.id, ids), eq(schema.vps.spaceId, spaceId)))
-      .all()
-      .map((r) => r.id)
-    if (owned.length === 0) return 0
-    getDb().update(schema.vps).set({ status }).where(inArray(schema.vps.id, owned)).run()
-    return owned.length
+    const { vps } = schema
+    const overrides = vps.userOverrides
+    return getDb()
+      .update(vps)
+      .set({
+        status,
+        userOverrides: sql`CASE
+          WHEN json_valid(${overrides}) IS NOT 1 THEN json_array('status')
+          WHEN json_type(${overrides}) <> 'array' THEN json_array('status')
+          WHEN EXISTS (SELECT 1 FROM json_each(${overrides}) WHERE value = 'status') THEN ${overrides}
+          ELSE json_insert(${overrides}, '$[#]', 'status')
+        END`,
+      })
+      .where(and(inArray(vps.id, ids), spaceFilter(), sql`${vps.status} IS NOT ${status}`))
+      .run().changes
   },
 
-  bulkDelete(ids: string[]): number {
-    const spaceId = getCurrentSpaceId()
-    const r = getDb()
-      .delete(schema.vps)
-      .where(and(inArray(schema.vps.id, ids), eq(schema.vps.spaceId, spaceId)))
-      .run()
-    return r.changes
+  bulkDelete(ids: string[]): number | VpsDeleteDependencies {
+    const { vps, payments, balanceLedger, vpsHealthChecks, vpsGrants } = schema
+    const selected = and(inArray(vps.id, ids), spaceFilter())
+    return getDb().transaction((tx) => {
+      const owned = tx.select({ id: vps.id }).from(vps).where(selected)
+      const linkedIds = (table: typeof payments | typeof balanceLedger) =>
+        tx.selectDistinct({ id: table.vpsId }).from(table)
+          .where(inArray(table.vpsId, owned)).all().map((row) => row.id!)
+      const dependencies = { payments: linkedIds(payments), balanceLedger: linkedIds(balanceLedger) }
+      if (dependencies.payments.length || dependencies.balanceLedger.length) return dependencies
+
+      tx.delete(vpsHealthChecks).where(inArray(vpsHealthChecks.vpsId, owned)).run()
+      tx.delete(vpsGrants).where(inArray(vpsGrants.vpsId, owned)).run()
+      return tx.delete(vps).where(selected).run().changes
+    }, { behavior: 'immediate' })
   },
 
   bulkProject(ids: string[], project: string | null): { updated: number; project: string; projectId: string } {
