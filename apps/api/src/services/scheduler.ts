@@ -1,9 +1,9 @@
-import { eq } from 'drizzle-orm'
+import { eq, getTableColumns, isNull } from 'drizzle-orm'
 import { getDb, getSqlite, pruneOldLogs, schema, runWithSpaceAsync, MAIN_SPACE_ID } from '@cfdm/db'
-import { settingsRepository } from '@cfdm/db/repositories/settings'
+import { spacesRepository } from '@cfdm/db/repositories/spaces'
 
 import { resolveSyncAccount, getProviderAdapter, type SyncReadyAccount } from './providers/index.js'
-import { runAccountSync } from './providers/sync-job.js'
+import { runAccountSync, SyncInProgressError } from './providers/sync-job.js'
 import { runVpsUptimeChecks } from './uptime-check.js'
 import { notifyCfdmVpsEvent } from './cfdm-notify.js'
 import { requestCfdmFullSync } from './cfdm-sync.js'
@@ -19,12 +19,7 @@ import {
 /** Pull bindings from CFDM → vps_domains (domains on VPS). */
 export const CFDM_SYNC_INTERVAL_MINUTES = 15
 
-let syncIntervalId: ReturnType<typeof setInterval> | null = null
-let syncTariffsIntervalId: ReturnType<typeof setInterval> | null = null
-let notifyIntervalId: ReturnType<typeof setInterval> | null = null
-let uptimeIntervalId: ReturnType<typeof setInterval> | null = null
-let cfdmSyncIntervalId: ReturnType<typeof setInterval> | null = null
-let cfdmSyncInFlight = false
+let schedulerIntervalId: ReturnType<typeof setInterval> | null = null
 let retentionIntervalId: ReturnType<typeof setInterval> | null = null
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000
 
@@ -33,6 +28,7 @@ type SettingsRow = typeof schema.settings.$inferSelect
 interface SyncableAccountEntry {
   account: SyncReadyAccount
   apiType: string
+  providerName: string
 }
 
 function getSyncableAccounts(spaceId: string): SyncableAccountEntry[] {
@@ -49,13 +45,18 @@ function getSyncableAccounts(spaceId: string): SyncableAccountEntry[] {
       const provider = providerById.get(a.providerId)
       if (!provider?.apiBaseUrl?.trim() || !provider.apiType?.trim()) return null
       const resolved = resolveSyncAccount(a, provider)
-      return resolved ? { account: resolved.account, apiType: resolved.apiType } : null
+      return resolved ? { ...resolved, providerName: provider.name } : null
     })
     .filter((e): e is SyncableAccountEntry => e != null)
 }
 
-function allSettings(): SettingsRow[] {
-  return settingsRepository.listAllSpaces()
+function activeSettings(): SettingsRow[] {
+  return getDb()
+    .select(getTableColumns(schema.settings))
+    .from(schema.settings)
+    .innerJoin(schema.spaces, eq(schema.settings.spaceId, schema.spaces.id))
+    .where(isNull(schema.spaces.deletedAt))
+    .all()
 }
 
 function spaceIntervals(s: SettingsRow) {
@@ -64,6 +65,7 @@ function spaceIntervals(s: SettingsRow) {
     uptime: Math.max(1, Number(s.uptimeCheckIntervalMinutes) || 5),
     sync: Math.max(15, Number(s.syncIntervalMinutes) || 60),
     tariffs: Math.max(60, Number(s.syncTariffsIntervalMinutes) || 1440),
+    cfdm: CFDM_SYNC_INTERVAL_MINUTES,
   }
 }
 
@@ -83,27 +85,39 @@ async function exclusive(job: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
-const lastRunAt = new Map<string, number>()
+type Job = keyof ReturnType<typeof spaceIntervals>
+type SyncParts = { sync: boolean; tariffs: boolean }
 
-/** Timers tick at the smallest interval of all spaces; each space still runs at its own. */
-function dueForSpace(job: string, spaceId: string, minutes: number): boolean {
-  const key = `${job}:${spaceId}`
-  const now = Date.now()
-  const last = lastRunAt.get(key)
-  if (last != null && now - last < minutes * 60_000 - 30_000) return false
-  lastRunAt.set(key, now)
+interface SpaceSchedule {
+  last: Partial<Record<Job, number>>
+  retry: Map<string, SyncParts>
+}
+
+const schedules = new Map<string, SpaceSchedule>()
+
+/** Advance from the scheduled time, even if a tick was late. Never replay missed intervals. */
+function due(schedule: SpaceSchedule, job: Job, minutes: number, now: number, delayFirst = false) {
+  const last = schedule.last[job]
+  if (last == null) {
+    schedule.last[job] = now
+    return !delayFirst
+  }
+  const interval = minutes * 60_000
+  if (now - last < interval) return false
+  schedule.last[job] = now - ((now - last) % interval)
   return true
 }
 
 export function resetSchedulerState(): void {
   runningJobs.clear()
-  lastRunAt.clear()
+  schedules.clear()
 }
 
-export const runNotificationTick = () => exclusive('notify', notificationTick)
-export const runScheduledSync = () => exclusive('sync', scheduledSync)
-export const runScheduledSyncTariffs = () => exclusive('tariffs', scheduledSyncTariffs)
-export const runScheduledUptimeChecks = () => exclusive('uptime', scheduledUptimeChecks)
+export const runNotificationTick = () => runJobs('notify')
+export const runScheduledSync = () => runJobs('sync')
+export const runScheduledSyncTariffs = () => runJobs('tariffs')
+export const runScheduledUptimeChecks = () => runJobs('uptime')
+export const runScheduledCfdmSync = () => runJobs('cfdm')
 export const runRetention = () =>
   exclusive('retention', async () => {
     const r = pruneOldLogs(getSqlite())
@@ -111,151 +125,103 @@ export const runRetention = () =>
     if (total > 0) console.log('Retention:', JSON.stringify(r))
   })
 
-async function notificationTick(): Promise<void> {
-  for (const settings of allSettings()) {
-    const spaceId = settings.spaceId || MAIN_SPACE_ID
-    if (!dueForSpace('notify', spaceId, spaceIntervals(settings).notify)) continue
+async function notificationTick(settings: SettingsRow): Promise<void> {
+  const payload = buildPaymentExpiryNotification()
+  if (payload) await publishNotification(settings, payload)
+}
+
+async function scheduledSync(
+  settings: SettingsRow,
+  schedule: SpaceSchedule,
+  requested: SyncParts,
+): Promise<void> {
+  const spaceId = settings.spaceId || MAIN_SPACE_ID
+  const entries = getSyncableAccounts(spaceId)
+  const digestLines: string[] = []
+  const lowBalanceLines: string[] = []
+  const retry = schedule.retry
+  schedule.retry = new Map()
+
+  for (const { account, apiType, providerName } of entries) {
+    const pending = retry.get(account.id)
+    const sync = requested.sync || !!pending?.sync
+    const tariffs = requested.tariffs || !!pending?.tariffs
+    if (!sync && !tariffs) continue
+    // The space may have been deleted while a previous account was syncing.
+    if (!spacesRepository.get(spaceId)) return
     try {
-      await runWithSpaceAsync(spaceId, async () => {
-        const payload = buildPaymentExpiryNotification()
+      const result = await runAccountSync(getProviderAdapter(apiType), account, {
+        skipTariffs: !tariffs,
+        skipVpsPayments: !sync,
+      })
+      if (sync) {
+        const s = result.syncSummary
+        const parts: string[] = []
+        if (s.added?.length) parts.push(`+${s.added.length} VPS`)
+        if (s.updated?.length) parts.push(`изм. ${s.updated.length}`)
+        if (result.paymentsCount) parts.push(`платежи +${result.paymentsCount}`)
+        digestLines.push(
+          `✓ ${account.name}: ${parts.length ? parts.join(', ') : 'без изменений'}`,
+        )
+
+        const apiBal = result.balance?.balance
+        const threshold = account.balanceAlertBelow
+        if (
+          settings.notifyLowBalanceEnabled &&
+          threshold != null &&
+          Number.isFinite(Number(threshold)) && Number(threshold) > 0 &&
+          apiBal != null &&
+          Number.isFinite(Number(apiBal)) &&
+          Number(apiBal) < Number(threshold)
+        ) {
+          const cur =
+            result.balance?.currency || account.balanceCurrency || account.currency || ''
+          lowBalanceLines.push(`• ${account.name}: ${apiBal} ${cur} (порог ${threshold})`)
+        }
+      }
+      if (tariffs && settings.notifyNewTariffsEnabled && result.newTariffs?.length) {
+        const payload = buildNewTariffsNotification(
+          providerName || account.name || '-',
+          result.newTariffs.map((t) => ({ name: t.name, price: t.price })),
+        )
         if (payload) await publishNotification(settings, payload)
-      })
+      }
     } catch (err) {
-      console.warn(
-        `Notification tick error [${spaceId}]:`,
-        err instanceof Error ? err.message : err,
-      )
+      if (err instanceof SyncInProgressError) {
+        schedule.retry.set(account.id, { sync, tariffs })
+        continue
+      }
+      const message = err instanceof Error ? err.message : 'ошибка'
+      if (sync) digestLines.push(`✗ ${account.name}: ${message}`)
+      if (tariffs) console.warn(`Sync tariffs failed for account ${account.id}:`, message)
     }
+  }
+
+  if (digestLines.length) {
+    await publishMany(settings, [
+      buildSyncDigestNotification(digestLines),
+      buildLowBalanceNotification(lowBalanceLines),
+    ])
   }
 }
 
-async function scheduledSync(): Promise<void> {
-  for (const settings of allSettings()) {
-    if (!settings.syncEnabled) continue
-    const spaceId = settings.spaceId || MAIN_SPACE_ID
-    if (!dueForSpace('sync', spaceId, spaceIntervals(settings).sync)) continue
-    try {
-      await runWithSpaceAsync(spaceId, async () => {
-        const entries = getSyncableAccounts(spaceId)
-        const digestLines: string[] = []
-        const lowBalanceLines: string[] = []
-
-        for (const { account, apiType } of entries) {
-          try {
-            const adapter = getProviderAdapter(apiType)
-            const result = await runAccountSync(adapter, account, { skipTariffs: true })
-            const s = result.syncSummary
-            const parts: string[] = []
-            if (s.added?.length) parts.push(`+${s.added.length} VPS`)
-            if (s.updated?.length) parts.push(`изм. ${s.updated.length}`)
-            if (result.paymentsCount) parts.push(`платежи +${result.paymentsCount}`)
-            digestLines.push(
-              `✓ ${account.name}: ${parts.length ? parts.join(', ') : 'без изменений'}`,
-            )
-
-            const apiBal = result.balance?.balance
-            const threshold = account.balanceAlertBelow
-            if (
-              settings.notifyLowBalanceEnabled &&
-              threshold != null &&
-              Number.isFinite(Number(threshold)) && Number(threshold) > 0 &&
-              apiBal != null &&
-              Number.isFinite(Number(apiBal)) &&
-              Number(apiBal) < Number(threshold)
-            ) {
-              const cur =
-                result.balance?.currency || account.balanceCurrency || account.currency || ''
-              lowBalanceLines.push(`• ${account.name}: ${apiBal} ${cur} (порог ${threshold})`)
-            }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'ошибка'
-            digestLines.push(`✗ ${account.name}: ${message}`)
-          }
-        }
-
-        await publishMany(settings, [
-          buildSyncDigestNotification(digestLines),
-          buildLowBalanceNotification(lowBalanceLines),
-        ])
-      })
-    } catch (err) {
-      console.warn(`Scheduled sync error [${spaceId}]:`, err instanceof Error ? err.message : err)
-    }
-  }
-}
-
-async function scheduledSyncTariffs(): Promise<void> {
-  for (const settings of allSettings()) {
-    if (!settings.syncEnabled) continue
-    const spaceId = settings.spaceId || MAIN_SPACE_ID
-    if (!dueForSpace('tariffs', spaceId, spaceIntervals(settings).tariffs)) continue
-    try {
-      await runWithSpaceAsync(spaceId, async () => {
-        const entries = getSyncableAccounts(spaceId)
-        const providers = getDb()
-          .select()
-          .from(schema.providers)
-          .where(eq(schema.providers.spaceId, spaceId))
-          .all()
-
-        for (const { account, apiType } of entries) {
-          try {
-            const adapter = getProviderAdapter(apiType)
-            const result = await runAccountSync(adapter, account, { skipVpsPayments: true })
-            const newTariffs = result.newTariffs || []
-            if (newTariffs.length > 0 && settings.notifyNewTariffsEnabled) {
-              const provider = providers.find((p) => p.id === account.providerId)
-              const providerName = provider?.name || account.name || '-'
-              const payload = buildNewTariffsNotification(
-                providerName,
-                newTariffs.map((t) => ({ name: t.name, price: t.price })),
-              )
-              if (payload) await publishNotification(settings, payload)
-            }
-          } catch (err) {
-            console.warn(
-              `Sync tariffs failed for account ${account.id}:`,
-              err instanceof Error ? err.message : err,
-            )
-          }
-        }
-      })
-    } catch (err) {
-      console.warn(
-        `Scheduled sync tariffs error [${spaceId}]:`,
-        err instanceof Error ? err.message : err,
-      )
-    }
-  }
-}
-
-async function scheduledUptimeChecks(): Promise<void> {
-  for (const settings of allSettings()) {
-    const spaceId = settings.spaceId || MAIN_SPACE_ID
-    if (!dueForSpace('uptime', spaceId, spaceIntervals(settings).uptime)) continue
-    try {
-      await runWithSpaceAsync(spaceId, async () => {
-        const { newlyDown, newlyUp } = await runVpsUptimeChecks()
-        await publishMany(settings, [
-          buildVpsHealthNotification(
-            'vps_down',
-            newlyDown.map((h) => ({ id: h.id, label: h.label })),
-          ),
-          buildVpsHealthNotification(
-            'vps_up',
-            newlyUp.map((h) => ({ id: h.id, label: h.label })),
-          ),
-        ])
-        if (newlyDown.length > 0) {
-          void notifyCfdmVpsEvent(
-            'vps_down',
-            newlyDown.map((h) => h.id),
-          )
-        }
-      })
-    } catch (err) {
-      console.warn(`Uptime check error [${spaceId}]:`, err instanceof Error ? err.message : err)
-    }
+async function scheduledUptimeChecks(settings: SettingsRow): Promise<void> {
+  const { newlyDown, newlyUp } = await runVpsUptimeChecks()
+  await publishMany(settings, [
+    buildVpsHealthNotification(
+      'vps_down',
+      newlyDown.map((h) => ({ id: h.id, label: h.label })),
+    ),
+    buildVpsHealthNotification(
+      'vps_up',
+      newlyUp.map((h) => ({ id: h.id, label: h.label })),
+    ),
+  ])
+  if (newlyDown.length > 0) {
+    void notifyCfdmVpsEvent(
+      'vps_down',
+      newlyDown.map((h) => h.id),
+    )
   }
 }
 
@@ -267,142 +233,91 @@ function spaceHasCfdmPullConfig(settings: SettingsRow): boolean {
   )
 }
 
-/** Pull full CFDM bindings into local vps_domains for each configured space. */
-export async function runScheduledCfdmSync(): Promise<void> {
-  if (cfdmSyncInFlight) return
-  cfdmSyncInFlight = true
-  try {
-    for (const settings of allSettings()) {
-      if (!spaceHasCfdmPullConfig(settings)) continue
-      const spaceId = settings.spaceId || MAIN_SPACE_ID
-      try {
-        await runWithSpaceAsync(spaceId, async () => {
-          const result = await requestCfdmFullSync()
-          if (!result.ok) {
-            console.warn(
-              `CFDM scheduled sync [${spaceId}]:`,
-              result.error ?? 'unknown error',
-            )
-            return
-          }
-          console.log(
-            `CFDM scheduled sync [${spaceId}]: ${result.count ?? 0} bindings`,
-          )
-        })
-      } catch (err) {
-        console.warn(
-          `CFDM scheduled sync error [${spaceId}]:`,
-          err instanceof Error ? err.message : err,
-        )
-      }
-    }
-  } finally {
-    cfdmSyncInFlight = false
+async function scheduledCfdmSync(settings: SettingsRow): Promise<void> {
+  const result = await requestCfdmFullSync()
+  if (!result.ok) {
+    console.warn(`CFDM scheduled sync [${settings.spaceId}]:`, result.error ?? 'unknown error')
+    return
   }
+  console.log(`CFDM scheduled sync [${settings.spaceId}]: ${result.count ?? 0} bindings`)
 }
 
-function pickSchedulerIntervals(rows: SettingsRow[]): {
-  notifyInterval: number
-  uptimeInterval: number
-  syncInterval: number | null
-  tariffsInterval: number | null
-} {
-  let notifyInterval = 60
-  let uptimeInterval = 5
-  let syncInterval: number | null = null
-  let tariffsInterval: number | null = null
+async function runJobs(only?: Job, startup = false): Promise<void> {
+  const now = Date.now()
+  const rows = activeSettings()
+  if (startup) console.log(`Scheduler: checking deadlines every minute, spaces=${rows.length}`)
+  const active = new Set(rows.map((s) => s.spaceId))
+  for (const id of schedules.keys()) {
+    if (!active.has(id)) schedules.delete(id)
+  }
 
-  for (const s of rows) {
-    const i = spaceIntervals(s)
-    notifyInterval = Math.min(notifyInterval, i.notify)
-    uptimeInterval = Math.min(uptimeInterval, i.uptime)
-    if (s.syncEnabled) {
-      syncInterval = syncInterval == null ? i.sync : Math.min(syncInterval, i.sync)
-      tariffsInterval = tariffsInterval == null ? i.tariffs : Math.min(tariffsInterval, i.tariffs)
+  const tasks: Promise<void>[] = []
+  for (const settings of rows) {
+    const spaceId = settings.spaceId || MAIN_SPACE_ID
+    const schedule: SpaceSchedule = schedules.get(spaceId) ?? { last: {}, retry: new Map() }
+    schedules.set(spaceId, schedule)
+    const intervals = spaceIntervals(settings)
+
+    function run(job: Job, fn: () => Promise<void>) {
+      const key = `${job}:${spaceId}`
+      tasks.push(exclusive(key, async () => {
+        try {
+          await runWithSpaceAsync(spaceId, fn)
+        } catch (err) {
+          console.warn(`Scheduled ${job} error [${spaceId}]:`, err instanceof Error ? err.message : err)
+        }
+      }))
+    }
+
+    function ready(job: Job) {
+      if (only && job !== only) return false
+      const delayFirst = startup && (job === 'sync' || job === 'tariffs')
+      return due(schedule, job, intervals[job], now, delayFirst)
+    }
+
+    if (ready('notify')) run('notify', () => notificationTick(settings))
+    if (ready('uptime')) run('uptime', () => scheduledUptimeChecks(settings))
+    if (spaceHasCfdmPullConfig(settings) && ready('cfdm')) {
+      run('cfdm', () => scheduledCfdmSync(settings))
+    }
+
+    if (!settings.syncEnabled) {
+      delete schedule.last.sync
+      delete schedule.last.tariffs
+      schedule.retry.clear()
+      continue
+    }
+    if (only && only !== 'sync' && only !== 'tariffs') continue
+    // Both operations share the account lock. Keep their deadlines pending until it is free.
+    if (runningJobs.has(`sync:${spaceId}`)) continue
+    const sync = ready('sync')
+    const tariffs = ready('tariffs')
+    if (sync || tariffs || schedule.retry.size) {
+      run('sync', () => scheduledSync(settings, schedule, { sync, tariffs }))
     }
   }
-  return { notifyInterval, uptimeInterval, syncInterval, tariffsInterval }
+  await Promise.all(tasks)
+}
+
+function tick(startup = false): void {
+  void runJobs(undefined, startup).catch((err) => console.warn('Scheduler error:', err))
 }
 
 export function startScheduler(): void {
-  if (syncIntervalId) clearInterval(syncIntervalId)
-  syncIntervalId = null
-  if (syncTariffsIntervalId) clearInterval(syncTariffsIntervalId)
-  syncTariffsIntervalId = null
-  if (notifyIntervalId) clearInterval(notifyIntervalId)
-  notifyIntervalId = null
-  if (uptimeIntervalId) clearInterval(uptimeIntervalId)
-  uptimeIntervalId = null
-  if (cfdmSyncIntervalId) clearInterval(cfdmSyncIntervalId)
-  cfdmSyncIntervalId = null
-  if (retentionIntervalId) clearInterval(retentionIntervalId)
-  retentionIntervalId = null
-
-  try {
-    const rows = allSettings()
-    if (rows.length === 0) return
-
-    const { notifyInterval, uptimeInterval, syncInterval, tariffsInterval } =
-      pickSchedulerIntervals(rows)
-    const cfdmConfigured = rows.some(spaceHasCfdmPullConfig)
-
-    notifyIntervalId = setInterval(() => void runNotificationTick(), notifyInterval * 60 * 1000)
-    uptimeIntervalId = setInterval(
-      () => void runScheduledUptimeChecks(),
-      uptimeInterval * 60 * 1000,
-    )
-    void runNotificationTick()
-    void runScheduledUptimeChecks()
-    retentionIntervalId = setInterval(() => void runRetention(), RETENTION_INTERVAL_MS)
-    void runRetention()
-
-    const parts = [
-      `notify every ${notifyInterval} min`,
-      `uptime every ${uptimeInterval} min`,
-      `spaces=${rows.length}`,
-    ]
-
-    if (syncInterval != null) {
-      syncIntervalId = setInterval(() => void runScheduledSync(), syncInterval * 60 * 1000)
-      parts.unshift(`sync every ${syncInterval} min`)
-    }
-    if (tariffsInterval != null) {
-      syncTariffsIntervalId = setInterval(
-        () => void runScheduledSyncTariffs(),
-        tariffsInterval * 60 * 1000,
-      )
-      parts.unshift(`tariffs every ${tariffsInterval} min`)
-    }
-
-    if (cfdmConfigured) {
-      const cfdmMs = CFDM_SYNC_INTERVAL_MINUTES * 60 * 1000
-      cfdmSyncIntervalId = setInterval(() => void runScheduledCfdmSync(), cfdmMs)
-      void runScheduledCfdmSync()
-      parts.unshift(`cfdm every ${CFDM_SYNC_INTERVAL_MINUTES} min`)
-    }
-
-    console.log(`Scheduler: ${parts.join(', ')}`)
-  } catch {
-    // ignore
-  }
+  stopScheduler()
+  schedulerIntervalId = setInterval(() => tick(), 60_000)
+  retentionIntervalId = setInterval(() => void runRetention(), RETENTION_INTERVAL_MS)
+  tick(true)
+  void runRetention()
 }
 
 export function stopScheduler(): void {
-  if (syncIntervalId) clearInterval(syncIntervalId)
-  syncIntervalId = null
-  if (syncTariffsIntervalId) clearInterval(syncTariffsIntervalId)
-  syncTariffsIntervalId = null
-  if (notifyIntervalId) clearInterval(notifyIntervalId)
-  notifyIntervalId = null
-  if (uptimeIntervalId) clearInterval(uptimeIntervalId)
-  uptimeIntervalId = null
-  if (cfdmSyncIntervalId) clearInterval(cfdmSyncIntervalId)
-  cfdmSyncIntervalId = null
+  if (schedulerIntervalId) clearInterval(schedulerIntervalId)
+  schedulerIntervalId = null
   if (retentionIntervalId) clearInterval(retentionIntervalId)
   retentionIntervalId = null
 }
 
 export function restartScheduler(): void {
-  stopScheduler()
   startScheduler()
 }

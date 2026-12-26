@@ -8,6 +8,16 @@ export interface RunAccountSyncResult extends SyncResult {
   logId: string
 }
 
+/** A failed catalog must not block a full sync or expose the provider's raw error. */
+export async function loadSyncTariffs<T>(request: Promise<T>, onlyTariffs: boolean): Promise<T | null> {
+  try {
+    return await request
+  } catch {
+    if (onlyTariffs) throw new Error('Не удалось загрузить тарифы через API хостера')
+    return null
+  }
+}
+
 /** Manual and scheduled syncs of one account must not interleave (duplicate inserts, tariff wipe). */
 const inFlightAccounts = new Set<string>()
 

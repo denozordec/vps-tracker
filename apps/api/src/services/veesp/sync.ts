@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, getSqlite, schema } from '@cfdm/db'
 import { paymentsRepository } from '@cfdm/db/repositories/payments'
 import { findSyncedVps } from '../providers/find-synced-vps.js'
+import { loadSyncTariffs } from '../providers/sync-job.js'
 
 import type { VeespSyncAccount } from './context.js'
 import { veespCredentialsString } from './context.js'
@@ -82,7 +83,9 @@ export async function syncFromVeesp(
     fetchVpsData
       ? fetchBalance(apiBaseUrl, credentials, syncFallbackCurrency(account)).catch(() => null)
       : null,
-    fetchTariffs ? fetchTariffList(apiBaseUrl, credentials, syncFallbackCurrency(account)).catch(() => []) : [],
+    fetchTariffs
+      ? loadSyncTariffs(fetchTariffList(apiBaseUrl, credentials, syncFallbackCurrency(account)), skipVpsPayments)
+      : null,
     fetchVpsData ? fetchInvoices(apiBaseUrl, credentials).catch(() => []) : [],
   ])
 
@@ -249,8 +252,8 @@ export async function syncFromVeesp(
 
   let tariffsCount = 0
   const newTariffs: { name: string; price: string; providerId: string }[] = []
-  // Fetch errors come back as [] — keep the old list instead of wiping it (and re-announcing all as new).
-  if (fetchTariffs && tariffItems.length > 0) {
+  // Keep the last nonempty catalog to avoid re-announcing every tariff as new.
+  if (tariffItems?.length) {
     getSqlite().transaction(() => {
       const existingTariffIds = new Set(
         db

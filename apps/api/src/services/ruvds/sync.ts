@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, getSqlite, schema } from '@cfdm/db'
 import { paymentsRepository } from '@cfdm/db/repositories/payments'
 import { findSyncedVps } from '../providers/find-synced-vps.js'
+import { loadSyncTariffs } from '../providers/sync-job.js'
 
 import type { RuvdsSyncAccount } from './context.js'
 import { ruvdsCredentialsString } from './context.js'
@@ -85,7 +86,9 @@ export async function syncFromRuvds(
     fetchVpsData
       ? fetchBalance(apiBaseUrl, credentials, syncFallbackCurrency(account)).catch(() => null)
       : null,
-    fetchTariffs ? fetchTariffList(apiBaseUrl, credentials).catch(() => []) : [],
+    fetchTariffs
+      ? loadSyncTariffs(fetchTariffList(apiBaseUrl, credentials), skipVpsPayments)
+      : null,
     fetchVpsData ? fetchAllPayments(apiBaseUrl, credentials).catch(() => []) : [],
     fetchVpsData ? fetchDatacenters(apiBaseUrl, credentials).catch(() => []) : [],
     fetchVpsData ? fetchOsList(apiBaseUrl, credentials).catch(() => []) : [],
@@ -260,8 +263,8 @@ export async function syncFromRuvds(
 
   let tariffsCount = 0
   const newTariffs: { name: string; price: string; providerId: string }[] = []
-  // Fetch errors come back as [] — keep the old list instead of wiping it (and re-announcing all as new).
-  if (fetchTariffs && tariffItems.length > 0) {
+  // Keep the last nonempty catalog to avoid re-announcing every tariff as new.
+  if (tariffItems?.length) {
     getSqlite().transaction(() => {
       const existingTariffIds = new Set(
         db
