@@ -215,7 +215,7 @@ describe('dashboard totals', () => {
     const db = getSqlite()
     db.exec(`
       UPDATE settings SET baseCurrency='RUB';
-      UPDATE providers SET usdRate='90,5';
+      UPDATE providers SET baseCurrency='RUB',usdRate='90,5';
       UPDATE provider_accounts SET currency='USD', balance_api=2;
       INSERT INTO vps(id,providerId,status,currency,tariffType,monthlyRate) VALUES
         ('a','prov-1','active','USD','daily',2), ('b','prov-1','active','RUB','monthly',9.01),
@@ -245,7 +245,7 @@ describe('dashboard totals', () => {
     const db = getSqlite()
     db.exec(`
       UPDATE settings SET baseCurrency='RUB';
-      UPDATE providers SET usdRate='90';
+      UPDATE providers SET baseCurrency='RUB',usdRate='90';
       UPDATE provider_accounts SET currency='RUB', balance_currency='USD', balance_api=10;
       INSERT INTO vps(id,providerId,providerAccountId,status,currency,tariffType,dailyRate)
         VALUES ('v','prov-1','acc-1','active','RUB','daily',5);

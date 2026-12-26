@@ -1,7 +1,7 @@
-import { roundMoney, type RatesData } from './billing.js'
+import { isFreeTariff, roundMoney, type RatesData } from './billing.js'
 import { financeOperations, isExpense, transactionAmounts, type FinanceOperation, type FxMode } from './finance.js'
 import { calendarDate, calendarDaysBetween } from './paid-until.js'
-import { baseValue, calendarCost, groupTariffs, shiftDay, sumKnown, tariffIntervals, type PlanningSnapshot, type TariffChange } from './planning.js'
+import { baseValue, calendarCost, groupTariffs, shiftDay, sumKnown, tariffIntervals, unknownBilling, type PlanningSnapshot, type TariffChange } from './planning.js'
 
 export function costVariance(expected: number | null, actual: number | null) {
   const difference = actual != null && expected != null ? roundMoney(actual - expected) : null
@@ -57,14 +57,21 @@ export function reconcileCosts(
     const provider = money.providerById.get(vps.providerId)
     const operations = charges.get(vps.id) ?? []
     const limitations = new Set<string>()
-    const intervals = tariffIntervals(tariffs.get(vps.id) ?? [], start, end).map(interval => {
+    const created = calendarDate(vps.createdAt)
+    const since = created && created > start ? created : start
+    const intervals = tariffIntervals(tariffs.get(vps.id) ?? [], since, end).map(interval => {
       const { change, start, end } = interval
+      if (change.billingState === 'free' || isFreeTariff(change)) return { ...interval, amount: 0 }
+      if (change.billingState !== 'paid') {
+        limitations.add(unknownBilling)
+        return { ...interval, amount: null }
+      }
       const cost = calendarCost(change, start, end)
       const amount = baseValue(cost, change.currency, provider, data, rates)
       if (amount == null) limitations.add(cost == null ? 'Нет ставки' : !change.currency ? 'Нет валюты' : 'Нет курса тарифа')
       return { ...interval, amount }
     })
-    const incomplete = !intervals.length || intervals[0].start > start
+    const incomplete = since < end && (!intervals.length || intervals[0].start > since)
     if (incomplete) limitations.add('Неполная история тарифов')
     for (const charge of operations) if (charge.limitation) limitations.add(charge.limitation)
     const expected = incomplete ? null : sumKnown(intervals.map(i => i.amount), 'raw')

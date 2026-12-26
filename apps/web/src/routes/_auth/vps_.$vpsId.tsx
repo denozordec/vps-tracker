@@ -5,6 +5,7 @@ import { CalendarDaysIcon, ListIcon, PencilIcon } from 'lucide-react'
 import { Button } from '@cfdm/ui/components/button'
 import { Skeleton } from '@cfdm/ui/components/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@cfdm/ui/components/tabs'
+import { useEstimates } from '@/queries/planning'
 import { inventoryQueryOptions, ratesQueryOptions, vpsHistoryQueryOptions } from '@/queries/snapshot'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
@@ -34,7 +35,9 @@ function VpsDetailPage() {
   const snapshot = useMemo(() => inventory && owned && history.data
     ? { ...inventory, ...history.data } : inventory, [inventory, owned, history.data])
   const pendingHistory = owned && !history.data
-  const detail = useMemo(() => vps && snapshot && vpsDetails(vps, snapshot, rates), [vps, snapshot, rates])
+  const { today, estimates } = useEstimates()
+  const detail = useMemo(() => vps && snapshot && vpsDetails(vps, snapshot, rates, estimates, today),
+    [vps, snapshot, rates, estimates, today])
   const name = vps?.dns || vps?.ip || 'VPS'
   usePageCrumb(vps ? vps.ip || name : null)
 

@@ -16,7 +16,7 @@ import type { transactionAmounts } from '@/lib/chart-analytics'
 import { downloadFinanceCsv } from '@/lib/finance-csv'
 import { journalExport, type Entry, type JournalFilters } from '@/lib/finance-journal'
 import { formatCurrency, localDateKey } from '@/lib/format'
-import type { DataSnapshot, RatesData } from '@/types/entities'
+import type { DataSnapshot } from '@/types/entities'
 import { journalColumns, journalDate } from './finance-journal'
 import { JournalDimensions, JournalPeriod, journalMenus, journalRanges } from './journal-filters'
 import { TransactionSheet } from './transaction-sheet'
@@ -72,11 +72,10 @@ function JournalMix({ parts, counts, sums, base, missing }: {
   )
 }
 
-export function JournalTable<T extends Entry>({ journal, snapshot, money, rates, ledger, filters, onFilters, actions, editPlan }: {
+export function JournalTable<T extends Entry>({ journal, snapshot, money, ledger, filters, onFilters, actions, editPlan }: {
   journal: ReturnType<typeof useJournal<T>>
   snapshot: DataSnapshot
   money: ReturnType<typeof transactionAmounts>
-  rates: RatesData | null
   ledger?: boolean
   filters: JournalFilters
   onFilters: (next: JournalFilters) => void
@@ -100,7 +99,7 @@ export function JournalTable<T extends Entry>({ journal, snapshot, money, rates,
       ? [{ label: 'Сопоставить с записью хостера', onSelect: () => setConfirm(row) }] : [])
   }, ipById, setSelected)
   const menus = journalMenus(snapshot, page?.currencies ?? [], filters)
-  const base = (snapshot.settings[0]?.baseCurrency || 'RUB').toUpperCase()
+  const base = rows[0]?.currentBase ?? money.base
   const types = ledger ? ledgerTypes : paymentTypes
   const parts = types.filter(t => !filters.kind || filters.kind === t.id)
   const chips: FilterChip[] = []
@@ -164,7 +163,7 @@ export function JournalTable<T extends Entry>({ journal, snapshot, money, rates,
           }))} />
         ) : undefined}
       />
-      <TransactionSheet row={selected} snapshot={snapshot} rates={rates} onClose={() => setSelected(null)} />
+      <TransactionSheet row={selected} snapshot={snapshot} rates={null} onClose={() => setSelected(null)} />
       {confirm && <PlanConfirmation row={confirm} onClose={() => setConfirm(null)} />}
     </div>
   )

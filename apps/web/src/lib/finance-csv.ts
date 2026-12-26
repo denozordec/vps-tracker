@@ -2,7 +2,7 @@ import { downloadTextFile } from './format'
 
 type CsvRow = Record<string, string | number>
 
-export function financeCsv(rows: CsvRow[]) {
+export function financeCsv(rows: CsvRow[], header = true) {
   if (!rows.length) return ''
   const columns = Object.keys(rows[0])
   const cell = (value: string | number) => {
@@ -10,9 +10,9 @@ export function financeCsv(rows: CsvRow[]) {
     const safe = /^(?:[\t\r\n]|\s*[=+@-])/.test(value) ? "'" + value : value
     return '"' + safe.replaceAll('"', '""') + '"'
   }
-  return '\uFEFF' + [columns.map(cell).join(';'), ...rows.map(row =>
+  return (header ? '\uFEFF' + columns.map(cell).join(';') : '') + '\r\n' + rows.map(row =>
     columns.map(key => cell(row[key] ?? '')).join(';'),
-  )].join('\r\n')
+  ).join('\r\n')
 }
 
 export function downloadFinanceCsv(filename: string, rows: CsvRow[]) {

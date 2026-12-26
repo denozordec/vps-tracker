@@ -51,8 +51,8 @@ export function PlanningReports({ data, planning, budget, initialFilters }: Repo
     ]} values={filters} onChange={(key, value) => setFilters(current => ({ ...current, [key]: value }))} />
   )
   const currency = data.settings[0]?.baseCurrency || 'RUB'
-  const { today, rates, estimates, plans, history } = planning
-  if (!budget) return <CostReconciliation data={data} today={today} rates={rates} currency={currency} history={history.data ?? []}
+  const { today, rates, estimates, plans } = planning
+  if (!budget) return <CostReconciliation data={data} today={today} rates={rates} currency={currency}
     selected={selected} accounts={accounts} controls={controls} />
   if (!estimates) return <p role="status">Загружаем курсы…</p>
   return <BudgetReport data={data} rates={rates} today={today} selected={selected} accounts={accounts} currency={currency}
@@ -95,9 +95,9 @@ export function BudgetReport({ data, rates, today, selected, accounts, currency,
         : dataGridCellStack(row.label, row.count + ' VPS'),
     },
     ...(Object.keys(metrics) as (keyof typeof metrics)[]).map(key => ({
-      key, header: metrics[key], size: 124, className: 'tabular-nums',
+      key, header: metrics[key], size: key === 'topUp' ? 170 : 124, className: 'tabular-nums',
       sortValue: (row: BudgetRow) => row[key] ?? Infinity,
-      cell: (row: BudgetRow) => display(row[key]),
+      cell: (row: BudgetRow) => key === 'topUp' ? dataGridCellStack(display(row[key]), row.sources) : display(row[key]),
     })),
     { key: 'issues', header: 'Ограничения', size: 180, cell: row => dataGridCellStack(row.reasons.join(', ') || '—') },
   ]
@@ -153,6 +153,7 @@ export function BudgetReport({ data, rates, today, selected, accounts, currency,
     <p className="text-xs text-muted-foreground">
       Услуги оценены по текущим ставкам. За часть месяца берём долю календарных дней. К оплате включены суточные расходы и продления
       по известным срокам. Просроченный тариф продлеваем с сегодняшнего дня без начисления долга за прошлое.
+      Под суммой пополнения указана дата снимка API или последнего движения в журнале, если снимка нет.
       Дефицит каждого аккаунта делится пропорционально обязательствам до фильтрации. Прочерк означает, что данных недостаточно.
     </p>
     <details className="text-sm">

@@ -5,7 +5,8 @@ import { ActivityIcon, HistoryIcon, UserRoundIcon, BoxIcon } from 'lucide-react'
 import { z } from 'zod'
 
 import { api } from '@/lib/api-client'
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { useSpaceId } from '@/lib/space'
+import { inventoryQueryOptions } from '@/queries/snapshot'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
 import { SectionHeading } from '@/components/section-heading'
@@ -46,8 +47,6 @@ const ACTION_FILTERS: { value: AuditActionFilter; label: string }[] = [
 
 export const Route = createFileRoute('/_auth/audit')({
   validateSearch: (search) => auditSearchSchema.parse(search),
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: AuditPage,
 })
 
@@ -57,11 +56,17 @@ function AuditPage() {
   const view: AuditViewMode = search.view === 'table' ? 'table' : 'timeline'
   const actionFilter: AuditActionFilter = search.action ?? 'all'
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['audit'],
-    queryFn: () => api.fetchAuditLog(200) as Promise<AuditRow[]>,
+  const { spaceId } = useSpaceId()
+  const options = inventoryQueryOptions(spaceId)
+  const inventory = useQuery(options)
+  const audit = useQuery({
+    queryKey: [...options.queryKey, 'audit'],
+    queryFn: () => api.fetchAuditLog(200, spaceId),
+    refetchInterval: 30_000,
   })
-  const { data: snapshot } = useQuery(snapshotQueryOptions())
+  const error = inventory.error ?? audit.error
+  const snapshot = inventory.data
+  const data = snapshot && !error ? audit.data : undefined
 
   const entityLookup = useMemo<AuditEntityLookup>(() => {
     const vps = new Map(
@@ -192,10 +197,10 @@ function AuditPage() {
 
       <QueryState
         data={data}
-        isLoading={isLoading}
-        isError={isError}
+        isLoading={inventory.isLoading || audit.isLoading}
+        isError={Boolean(error)}
         error={error}
-        onRetry={() => refetch()}
+        onRetry={() => Promise.all([inventory.refetch(), audit.refetch()])}
         skeleton={<TableSkeleton />}
         empty={!data?.length}
         emptyTitle="Записей нет"

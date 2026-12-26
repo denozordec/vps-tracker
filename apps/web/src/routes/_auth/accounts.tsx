@@ -1,6 +1,6 @@
 import { DataHint } from '@/components/data-hint'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import {
   PlusIcon,
@@ -19,8 +19,9 @@ import { toast } from 'sonner'
 import { z } from 'zod'
 import { buildApiCredentials } from '@cfdm/shared/utils/api-credentials'
 
-import { snapshotQueryOptions } from '@/queries/snapshot'
-import { usePlanning } from '@/queries/planning'
+import { inventoryQueryOptions, useInventorySection } from '@/queries/snapshot'
+import { calendarDate } from '@cfdm/shared/utils/paid-until'
+import { useEstimates } from '@/queries/planning'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
 import { Badge } from '@/components/reui/badge'
@@ -73,7 +74,7 @@ const HEALTH_BADGE_VARIANT: Record<
 export const Route = createFileRoute('/_auth/accounts')({
   validateSearch: (search) => accountsSearchSchema.parse(search),
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
+    queryClient.ensureQueryData(inventoryQueryOptions()),
   component: AccountsPage,
 })
 
@@ -93,8 +94,8 @@ function AccountsPage() {
   const { health } = Route.useSearch()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
-  const { estimates, history, today } = usePlanning(snapshot, dataUpdatedAt)
+  const { data: snapshot, isLoading, isError, error, refetch } = useInventorySection('syncLog')
+  const { estimates, balances, today } = useEstimates()
   const [open, setOpen] = useState(false)
   const [visibility, setVisibility] = useState<Record<string, boolean>>({ login: false, sync: false })
   const [filters, setFilters] = useState<AccountFiltersState>(buildDefaultAccountFilters())
@@ -348,12 +349,14 @@ function AccountsPage() {
       sortValue: a => estimates?.get(a.id)?.amount ?? -Infinity,
       cell: a => {
         const estimate = estimates?.get(a.id)
-        if (!estimate) return history.isError
-          ? <Button type="button" variant="outline" size="sm" onClick={() => history.refetch()}>Повторить</Button>
+        if (!estimate) return balances.isError
+          ? <Button type="button" variant="outline" size="sm" onClick={() => balances.refetch()}>Повторить</Button>
           : 'Расчёт…'
         if (estimate.amount == null || !estimate.currency) return dataGridCellStack('—', estimate.reason)
-        return dataGridCellStack(formatCurrency(estimate.amount, estimate.currency),
-          (estimate.assumedRate ? 'По текущей ставке · ' : 'На ') + today.toLocaleDateString('ru-RU'))
+        const source = estimate.source === 'ledger'
+          ? 'Журнал · ' + (calendarDate(estimate.asOf) ?? today).toLocaleDateString('ru-RU')
+          : (estimate.assumedRate ? 'По текущей ставке · ' : 'На ') + today.toLocaleDateString('ru-RU')
+        return dataGridCellStack(formatCurrency(estimate.amount, estimate.currency), source)
       },
     },
     {
@@ -434,7 +437,7 @@ function AccountsPage() {
           <ProviderAccountEditSheet
             account={selected}
             estimate={selected && estimates?.get(selected.id)}
-            calculatedAt={today}
+            calculatedAt={balances.dataUpdatedAt ? new Date(balances.dataUpdatedAt) : today}
             open={open}
             onOpenChange={setOpen}
             defaultValues={formDefaults}

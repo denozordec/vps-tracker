@@ -9,6 +9,10 @@ type Forecast = ReturnType<typeof expenseForecast>
 type Row = Forecast['rows'][number]
 export type BudgetGroup = 'vps' | 'account' | 'project'
 
+function balanceSource(row: Row) {
+  return row.balance?.source === 'ledger' ? 'Журнал' : row.balance?.source === 'api' ? 'API' : ''
+}
+
 export function planningSelection(data: DataSnapshot, filters: Record<string, string | undefined>) {
   const projectFor = projectLookup(data.serverProjects ?? [])
   const accounts = new Map(data.providerAccounts.map(a => [a.id, a.name]))
@@ -48,7 +52,9 @@ export function budgetGroups(rows: Row[], selected: PlanningSelection, group: Bu
   return Array.from(groups, ([id, entries]) => {
     const name = selected.get(entries[0].id)!
     const reasons = [...new Set(entries.flatMap(row => [...row.reasons, row.balanceReason]).filter(Boolean))]
-    return { id, label: name[group], count: entries.length, name, reasons, ...budgetTotals(entries) }
+    const sources = new Set(entries.filter(row => row.balance?.asOf && balanceSource(row))
+      .map(row => balanceSource(row) + ' · ' + row.balance?.asOf))
+    return { id, label: name[group], count: entries.length, name, reasons, sources: [...sources].join(', '), ...budgetTotals(entries) }
   })
 }
 
@@ -63,6 +69,7 @@ export function budgetCsvRows(
       С: localDateKey(report.start), По: localDateKey(shiftDay(report.end, -1)), Валюта: currency,
       'Оценка за 30 дней': row.comparable ?? '', ['Оценка за ' + month]: row.month ?? '',
       'Стоимость услуг': row.cost ?? '', 'К оплате': row.due ?? '', 'К пополнению': row.topUp ?? '',
+      'Источник остатка': balanceSource(row), 'Дата остатка': row.balance?.asOf ?? '',
       'Учтено VPS': coverage.included, 'Всего VPS': coverage.total, 'Покрытие, %': coverage.percent ?? '',
       'Ограничения': [...row.reasons, row.balanceReason].filter(Boolean).join(', '),
     }

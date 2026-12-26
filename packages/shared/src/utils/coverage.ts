@@ -1,4 +1,4 @@
-import { convertVpsMonthlyBurnToBase, hasTariffRate, roundMoney, type Provider, type RatesData } from './billing.js'
+import { convertVpsMonthlyBurnToBase, hasTariffRate, isFreeTariff, roundMoney, type Provider, type RatesData } from './billing.js'
 import { toIsoCurrency } from './currency.js'
 import { calendarDate, type PaidUntilVps } from './paid-until.js'
 
@@ -39,7 +39,7 @@ export function vpsCoverage(
     const currency = vps.currency?.trim() || provider?.baseCurrency?.trim()
     const hasCurrency = currency && toIsoCurrency(currency) !== 'XXX'
     const hasRate = hasTariffRate(vps, forecast)
-    const hasDate = !forecast || vps.tariffType === 'daily' || !!calendarDate(vps.paidUntil)
+    const hasDate = !forecast || vps.tariffType === 'daily' || isFreeTariff(vps) || !!calendarDate(vps.paidUntil)
     if (!hasRate) missing.rate.push(vps.id)
     if (!hasCurrency) missing.currency.push(vps.id)
     if (!hasDate) missing.date.push(vps.id)

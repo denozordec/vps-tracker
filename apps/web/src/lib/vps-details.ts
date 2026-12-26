@@ -1,6 +1,6 @@
 import type { DataSnapshot, RatesData, SyncLogRow, Vps } from '@/types/entities'
 import { isExpensePayment, transactionAmounts } from '@/lib/chart-analytics'
-import { calendarDaysBetween, getPaidUntilDate } from '@/lib/paid-until'
+import { calendarDaysBetween, getPaidUntilDate, type PaidUntilContext } from '@/lib/paid-until'
 import { parseCustomFieldDefs, parseCustomData, formatCustomFieldValue } from '@/lib/custom-fields'
 import { VPS_SYNC_OVERRIDE_FIELDS, parseUserOverrides } from '@/lib/vps-sync-fields'
 
@@ -14,12 +14,12 @@ export function vpsHealth(vps: Vps & { lastHealthStatus?: string }) {
   return status === 'up' || status === 'down' ? status : 'unknown'
 }
 
-export function vpsDetails(vps: Vps & { lastHealthStatus?: string; userOverrides?: unknown }, data: DataSnapshot, rates: RatesData | null = null) {
+export function vpsDetails(vps: Vps & { lastHealthStatus?: string; userOverrides?: unknown }, data: DataSnapshot,
+  rates: RatesData | null = null, estimates?: PaidUntilContext['estimates'], now = new Date()) {
   const account = data.providerAccounts.find(a => a.id === vps.providerAccountId)
   const provider = data.providers.find(p => p.id === vps.providerId)
   const project = data.serverProjects?.find(p => p.id === vps.projectId)
-  const now = new Date()
-  const paidUntil = getPaidUntilDate(vps, { ...data, rates, now })
+  const paidUntil = getPaidUntilDate(vps, { ...data, rates, now, estimates })
   const sync = (data.syncLog ?? []).filter(r => account && r.accountId === account.id)
     .sort((a, b) => syncTime(b).localeCompare(syncTime(a)))
   const { transactionCurrency } = transactionAmounts(data, null)

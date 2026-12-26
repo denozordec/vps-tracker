@@ -1,20 +1,23 @@
 import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
-import { hasTariffRate, type RatesData } from './billing.js'
+import { hasTariffRate, isFreeTariff, type RatesData } from './billing.js'
 import { toIsoCurrency } from './currency.js'
 import { financeOperations, isExpense, transactionAmounts } from './finance.js'
-import { calendarDate, calendarDaysBetween, localDateKey } from './paid-until.js'
-import { baseValue, groupTariffs, shiftDay, tariffIntervals, type PlanningSnapshot, type TariffChange } from './planning.js'
+import { calendarDate, calendarDaysBetween, ledgerEstimates, localDateKey } from './paid-until.js'
+import { baseValue, groupTariffs, shiftDay, tariffIntervals, unknownBilling, type PlanningSnapshot, type TariffChange } from './planning.js'
 
 export type EstimatedBalance = {
   amount: number | null
   currency: string | null
+  source?: 'api' | 'ledger'
+  asOf?: string
   reason?: string
   assumedRate?: boolean
 }
 
 /** Остаток в валюте снимка. Точность сохраняем до расчёта числа оплаченных дней. */
 export function estimatedBalances(data: PlanningSnapshot, rates: RatesData | null, history: TariffChange[], now: Date) {
-  const estimates = new Map<string, EstimatedBalance>()
+  const missing = data.providerAccounts.filter(account => accountBalanceApi(account) == null)
+  const estimates = missing.length ? ledgerEstimates(missing, data.balanceLedger, now) : new Map<string, EstimatedBalance>()
   const today = shiftDay(now, 0)
   const tariffs = groupTariffs(history)
   const money = transactionAmounts(data, rates)
@@ -22,6 +25,7 @@ export function estimatedBalances(data: PlanningSnapshot, rates: RatesData | nul
   const covered = new Map<string, Set<string>>()
   let earliest = today
   for (const account of data.providerAccounts) {
+    if (estimates.has(account.id)) continue
     const raw = accountBalanceCurrency(account, money.providerById.get(account.providerId), '')
     const currency = raw ? toIsoCurrency(raw) : null
     const amount = accountBalanceApi(account)
@@ -31,7 +35,8 @@ export function estimatedBalances(data: PlanningSnapshot, rates: RatesData | nul
       : !start ? 'Нет даты обновления'
       : start > today || (timestamp.length > 10 && Date.parse(timestamp) > +now) ? 'Дата обновления в будущем'
       : !currency || currency === 'XXX' ? 'Нет валюты баланса' : undefined
-    estimates.set(account.id, { amount: reason ? null : amount, currency, reason })
+    estimates.set(account.id, { amount: reason ? null : amount, currency, reason, source: amount == null ? undefined : 'api',
+      asOf: start ? localDateKey(start) : undefined })
     if (!reason && start) {
       starts.set(account.id, start)
       if (start < earliest) earliest = start
@@ -81,20 +86,17 @@ export function estimatedBalances(data: PlanningSnapshot, rates: RatesData | nul
     const id = vps.providerAccountId
     const estimate = estimates.get(id)
     const asOf = starts.get(id)
-    if (!asOf || estimate?.amount == null || vps.status !== 'active') continue
+    if (!asOf || estimate?.amount == null) continue
     const created = calendarDate(vps.createdAt)
     const start = created && created > asOf ? created : asOf
     if (start >= today) continue
     const changes = tariffs.get(vps.id) ?? []
     const intervals = tariffIntervals(changes, start, today)
-    if (!intervals.length || intervals[0].start > start) {
-      if (changes.length) {
-        estimate.reason = 'Нет истории за весь период'
-        estimate.amount = null
-        continue
-      }
-      if (vps.tariffType === 'daily') estimate.assumedRate = true
-      intervals.push({ change: { ...vps, effectiveFrom: localDateKey(start), vpsId: vps.id, source: 'current' }, start, end: today })
+    // У добавленного без даты создания бесплатного VPS нет расчётного расхода до первой записи.
+    const newFree = !created && isFreeTariff(vps) && changes.every(isFreeTariff)
+    if (!newFree && (!intervals.length || intervals[0].start > start)) {
+      intervals.unshift({ change: { effectiveFrom: localDateKey(start), vpsId: vps.id, source: 'missing' },
+        start, end: intervals[0]?.start ?? today })
     }
     const posted = new Set([
       ...covered.get(JSON.stringify([id, ''])) ?? [],
@@ -102,12 +104,17 @@ export function estimatedBalances(data: PlanningSnapshot, rates: RatesData | nul
     ])
     for (const interval of intervals) {
       const { change, start, end } = interval
-      if (change.tariffType === 'monthly') continue
+      if (change.tariffType === 'monthly' || change.billingState === 'free' || isFreeTariff(change)) continue
       let days = calendarDaysBetween(end, start)
       const from = localDateKey(start)
       const until = localDateKey(end)
       for (const day of posted) if (day >= from && day < until) days--
       if (!days) continue
+      if (change.billingState !== 'paid') {
+        estimate.reason = change.source === 'missing' ? 'Нет истории за весь период' : unknownBilling
+        estimate.amount = null
+        break
+      }
       if (!hasTariffRate(change, true)) {
         estimate.reason = 'Нет суточной ставки'
         estimate.amount = null

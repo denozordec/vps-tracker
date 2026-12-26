@@ -41,11 +41,8 @@ function BalancePage() {
   const journal = useJournal<BalanceLedgerRow>('balance-ledger', search, !search.view)
   const planned = !search.view && search.status === 'planned'
   const settings = snapshot?.settings?.[0]
-  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const money = useMemo(
-    () => transactionAmounts(snapshot, ratesData),
-    [snapshot, ratesData],
-  )
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(search.view ? settings?.ratesUrl : undefined, spaceId))
+  const money = useMemo(() => transactionAmounts(snapshot, null), [snapshot])
   const [open, setOpen] = useState(false)
   const [editId, setEditId] = useState<string>()
   const [formDefaults, setFormDefaults] = useState<BalanceLedgerFormValues>(balanceEntryFormDefaults())
@@ -144,7 +141,7 @@ function BalancePage() {
         <BalanceReconciliation snapshot={data} rates={ratesData}
           onOpenLedger={account => void navigate({ search: { account } })} />
       ) : (
-        <JournalTable key={spaceId} ledger journal={journal} editPlan={openEdit} snapshot={data} rates={ratesData} money={money}
+        <JournalTable key={spaceId} ledger journal={journal} editPlan={openEdit} snapshot={data} money={money}
           filters={search} onFilters={next => void navigate({ search: ledgerSearch.parse(next), replace: true, resetScroll: false })}
           actions={(row, extra) => (
             <RowActions

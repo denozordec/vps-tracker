@@ -19,10 +19,12 @@ function day(value: unknown) {
 /** У старого VPS известна цена на момент миграции, но не на момент создания. */
 export function seedTariffHistory(sqlite: Database.Database, spaceId: string | null = null) {
   sqlite.prepare(`
-    INSERT INTO vps_tariff_history (spaceId, vpsId, effectiveFrom, tariffType, dailyRate, monthlyRate, currency, source)
-    SELECT v.spaceId, v.id, ?, v.tariffType, v.dailyRate, v.monthlyRate, v.currency, 'migration'
+    INSERT INTO vps_tariff_history (spaceId, vpsId, effectiveFrom, tariffType, dailyRate, monthlyRate, currency, source, billingState)
+    SELECT v.spaceId, v.id, ?, v.tariffType, v.dailyRate, v.monthlyRate, v.currency, 'migration',
+      CASE WHEN v.status = 'active' THEN 'paid' ELSE 'unknown' END
     FROM vps v WHERE (? IS NULL OR v.spaceId = ?)
-      AND NOT EXISTS (SELECT 1 FROM vps_tariff_history h WHERE h.spaceId = v.spaceId AND h.vpsId = v.id)
+      AND NOT EXISTS (SELECT 1 FROM vps_tariff_history h WHERE h.spaceId = v.spaceId AND h.vpsId = v.id AND h.billingState IS NOT NULL)
+    ON CONFLICT(spaceId, vpsId, effectiveFrom) DO UPDATE SET billingState = excluded.billingState
   `).run(localDateKey(), spaceId, spaceId)
 }
 
@@ -39,12 +41,12 @@ export function hasCrossSpaceHistory(sqlite: Database.Database) {
   `).get()
 }
 
-function snapshot(date: string | null, currency: string | null, base: string | null,
+function snapshot(date: string | null, currency: string | null, base: string | null, providerBase: string | null,
   usdRate: string | null, eurRate: string | null, globalBase: string | null, rates: string | null) {
   if (!date || source.getStore() === 'migration') return null
   const baseCurrency = toIsoCurrency(base || 'RUB')
   // Настройка хостера подтверждает курс только на сегодняшний день.
-  const provider = date === localDateKey() ? { usdRate, eurRate } : null
+  const provider = date === localDateKey() ? { baseCurrency: providerBase, usdRate, eurRate } : null
   const global = globalBase && rates ? { base: globalBase, rates: JSON.parse(rates) } : null
   const result = convertWithProviderRate(1, currency || baseCurrency, provider, { baseCurrency }, global)
   const known = result.source !== 'no-rates' && result.value > 0 && Number.isFinite(result.value)
@@ -71,13 +73,18 @@ export function installFinanceHistory(sqlite: Database.Database) {
     sqlite.exec(`
       CREATE TEMP TRIGGER IF NOT EXISTS tariff_${action} AFTER ${action} ON main.vps
       WHEN cfdm_source() IN ('manual', 'sync', 'migration')
-        AND (${changed(['tariffType', 'dailyRate', 'monthlyRate', 'currency'])})
+        AND (${changed(['tariffType', 'dailyRate', 'monthlyRate', 'currency', 'status'])})
       BEGIN
-        INSERT INTO vps_tariff_history (spaceId, vpsId, effectiveFrom, tariffType, dailyRate, monthlyRate, currency, source)
-        VALUES (NEW.spaceId, NEW.id, cfdm_today(), NEW.tariffType, NEW.dailyRate, NEW.monthlyRate, NEW.currency, cfdm_source())
+        INSERT INTO vps_tariff_history (spaceId, vpsId, effectiveFrom, tariffType, dailyRate, monthlyRate, currency, source, billingState)
+        VALUES (NEW.spaceId, NEW.id, cfdm_today(), NEW.tariffType, NEW.dailyRate, NEW.monthlyRate, NEW.currency, cfdm_source(),
+          CASE WHEN ${changed(['status'])} THEN CASE WHEN NEW.status = 'active' THEN 'paid' ELSE 'unknown' END
+          ELSE coalesce((SELECT billingState FROM vps_tariff_history
+            WHERE spaceId = NEW.spaceId AND vpsId = NEW.id AND effectiveFrom <= cfdm_today()
+            ORDER BY effectiveFrom DESC LIMIT 1), 'unknown') END)
         ON CONFLICT(spaceId, vpsId, effectiveFrom) DO UPDATE SET
           tariffType = excluded.tariffType, dailyRate = excluded.dailyRate,
-          monthlyRate = excluded.monthlyRate, currency = excluded.currency, source = excluded.source;
+          monthlyRate = excluded.monthlyRate, currency = excluded.currency, source = excluded.source,
+          billingState = excluded.billingState;
       END;
     `)
     for (const table of [...journals, 'financial_plans']) {
@@ -99,7 +106,7 @@ export function installFinanceHistory(sqlite: Database.Database) {
               SELECT cfdm_fx(cfdm_day(NEW.date),
                 COALESCE(NULLIF(trim(NEW.currency), ''), NULLIF(trim(a.currency), ''),
                   NULLIF(trim(a.balance_currency), ''), NULLIF(trim(p.baseCurrency), '')),
-                s.baseCurrency, p.usdRate, p.eurRate, f.base, f.rates) AS data
+                s.baseCurrency, p.baseCurrency, p.usdRate, p.eurRate, f.base, f.rates) AS data
               FROM (SELECT 1)
               LEFT JOIN settings s ON s.spaceId = NEW.spaceId
               LEFT JOIN provider_accounts a ON a.id = NEW.providerAccountId AND a.spaceId = NEW.spaceId

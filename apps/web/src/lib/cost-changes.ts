@@ -1,4 +1,5 @@
 import { roundMoney } from '@cfdm/shared/utils/billing'
+import { MoneySum } from '@cfdm/shared/utils/money'
 import type { financeReport } from './finance-reports'
 import { vpsByIdMap } from './project-analytics'
 import type { Vps } from '@/types/entities'
@@ -9,7 +10,9 @@ type Expense = ExpenseReport['current']['expenses'][number]
 type Bucket = { key: string; name: string; ip?: string; current: Expense[]; previous: Expense[] }
 
 function sum(entries: Expense[]) {
-  return roundMoney(entries.reduce((total, entry) => total + entry.value, 0))
+  const total = new MoneySum()
+  for (const { row, rate } of entries) total.add(row.amount, rate)
+  return total.rounded()
 }
 
 export function costChanges({ current, previous, trend }: ExpenseReport, by: CostGroup, vps: Vps[]) {

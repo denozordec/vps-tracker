@@ -1,4 +1,5 @@
 import { roundMoney } from '@cfdm/shared/utils/billing'
+import { MoneySum } from '@cfdm/shared/utils/money'
 import {
   Area,
   AreaChart,
@@ -37,6 +38,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@cfdm/ui/components/too
 import { SelectField } from '@/components/select-field'
 import {
   formatMonthShortRu,
+  chartAmount,
   aggregatePaymentsByMonthYear,
   aggregateDashboardExpensesByMonthYear,
   availablePaymentYears,
@@ -326,12 +328,13 @@ type PaymentsProps = {
 // ReUI PRO chart-13 · https://reui.io/preview/base/chart-13?ref=mcp
 export function PaymentsPieChart({ payments, settings, transactionValue, period }: PaymentsProps) {
   const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-  const rows = payments.map(p => ({ type: canonicalPaymentType(p.type), amount: transactionValue(p) }))
+  const rows = payments.map(p => ({ type: canonicalPaymentType(p.type), amount: chartAmount(p, transactionValue) }))
   return <ReportPie rows={rows} baseCurrency={baseCurrency} description={periodLabel(period) + ' · ' + baseCurrency} />
 }
 
-export function ReportPie({ rows, baseCurrency, description, expenses = false }: {
-  rows: { type: string; amount: number }[]
+export function ReportPie({ rows, baseCurrency, description, expenses = false, total: exactTotal }: {
+  rows: { type: string; amount: ReturnType<typeof chartAmount> }[]
+  total?: number
   baseCurrency: string
   description: string
   expenses?: boolean
@@ -339,14 +342,16 @@ export function ReportPie({ rows, baseCurrency, description, expenses = false }:
   const title = expenses ? 'Структура расходов' : 'Платежи по типам'
   const [slice, setSlice] = useState<string>()
   const [legend, setLegend] = useState<string>()
-  const byType = new Map<string, number>()
+  const byType = new Map<string, MoneySum>()
+  const sum = new MoneySum()
   for (const { type, amount } of rows) {
-    byType.set(type, (byType.get(type) ?? 0) + amount)
+    byType.set(type, (byType.get(type) ?? new MoneySum()).add(amount))
+    if (exactTotal === undefined) sum.add(amount)
   }
-  const data = Array.from(byType, ([type, value]) => ({ type, amount: roundMoney(value) }))
+  const data = Array.from(byType, ([type, value]) => ({ type, amount: value.rounded() }))
     .filter(row => row.amount !== 0)
     .sort((a, b) => b.amount - a.amount)
-  const total = roundMoney(rows.reduce((sum, item) => sum + item.amount, 0))
+  const total = exactTotal ?? sum.rounded()
   const highlighted = data.find(row => row.type === (legend ?? slice))
   const chartConfig: ChartConfig = { amount: { label: title } }
   data.forEach(row => {
@@ -677,14 +682,14 @@ export function ReportComparison({ report, currency, projectOnly }: {
 // ReUI PRO chart-18 · https://reui.io/preview/base/chart-18?ref=mcp
 export function MonthlyTrendChart({ payments, settings, transactionValue, period }: PaymentsProps) {
   const baseCurrency = (settings[0]?.baseCurrency ?? 'RUB').toUpperCase()
-  const byMonth = new Map<string, number>()
+  const byMonth = new Map<string, MoneySum>()
   for (const p of payments) {
     const key = monthKey(p.date)
     if (!key) continue
-    byMonth.set(key, (byMonth.get(key) ?? 0) + transactionValue(p))
+    byMonth.set(key, (byMonth.get(key) ?? new MoneySum()).add(chartAmount(p, transactionValue)))
   }
   const data = Array.from(byMonth, ([month, value]) => ({
-    month, amount: roundMoney(value),
+    month, amount: value.rounded(),
   })).sort((a, b) => a.month.localeCompare(b.month)).slice(-12)
   return <ReportPaymentTrend data={data} period={period} baseCurrency={baseCurrency} />
 }

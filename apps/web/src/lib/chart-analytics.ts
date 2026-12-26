@@ -2,6 +2,7 @@ import {
   financeOperations, isExpense, isExpensePayment, transactionAmounts as amounts, type FxMode,
 } from '@cfdm/shared/utils/finance'
 import { roundMoney } from '@cfdm/shared/utils/billing'
+import { moneyProduct, MoneySum } from '@cfdm/shared/utils/money'
 import { calendarDate } from '@/lib/paid-until'
 import type {
   Payment,
@@ -47,14 +48,23 @@ function yearFromDateString(dateString: string): number | null {
   return Number.isFinite(year) ? year : null
 }
 
-export type TransactionValue = (row: Payment | BalanceLedgerRow) => number
+export type TransactionValue = {
+  (row: Payment | BalanceLedgerRow): number
+  rate?: (row: Payment | BalanceLedgerRow) => number | null
+}
+
+// Keep custom chart callbacks working while preserving the original operands for FX conversions.
+export function chartAmount(row: Payment | BalanceLedgerRow, convert: TransactionValue) {
+  return convert.rate ? moneyProduct(row.amount, convert.rate(row)) : convert(row)
+}
 
 export function transactionAmounts(
   snapshot: Pick<DataSnapshot, 'settings' | 'providerAccounts' | 'providers'> | undefined,
   rates: RatesData | null,
   mode: FxMode = 'current',
 ) {
-  return amounts(snapshot, rates, mode)
+  const money = amounts(snapshot, rates, mode)
+  return { ...money, transactionValue: Object.assign(money.transactionValue, { rate: money.transactionRate }) }
 }
 
 function bucketsToRows(buckets: number[]): { month: string; amount: number }[] {
@@ -92,13 +102,13 @@ export function aggregatePaymentsByMonthYear(
   transactionValue: TransactionValue,
   filter: PaymentChartFilter = 'all',
 ): { month: string; amount: number }[] {
-  const byMonth = Array.from({ length: 12 }, () => 0)
+  const byMonth = Array.from({ length: 12 }, () => new MoneySum())
   for (const row of payments) {
     if (filter === 'expense' && !isExpensePayment(row.type)) continue
     const date = calendarDate(row.date)
-    if (date?.getFullYear() === year) byMonth[date.getMonth()] += transactionValue(row)
+    if (date?.getFullYear() === year) byMonth[date.getMonth()].add(chartAmount(row, transactionValue))
   }
-  return bucketsToRows(byMonth)
+  return bucketsToRows(byMonth.map(sum => sum.rounded()))
 }
 
 export function aggregateEstimatedVpsBurnByMonthYear(
@@ -141,15 +151,15 @@ export function aggregateDashboardExpensesByMonthYear(
   transactionValue: TransactionValue = transactionAmounts({ settings, providers, providerAccounts: [] }, ratesData).transactionValue,
   today = new Date(),
 ): { rows: { month: string; amount: number }[]; mode: DashboardExpenseChartMode } {
-  const combined = Array.from({ length: 12 }, () => 0)
+  const combined = Array.from({ length: 12 }, () => new MoneySum())
   let actual = false
   const end = year < today.getFullYear() ? new Date(year, 11, 31) : today
-  for (const { row, date } of financeOperations(payments, balanceLedger, end, new Date(year, 0, 1))) {
+  for (const { row, date } of financeOperations(payments, balanceLedger, today, new Date(year, 0, 1), end)) {
     if (!isExpense(row)) continue
     actual = true
-    combined[date.getMonth()] += transactionValue(row)
+    combined[date.getMonth()].add(chartAmount(row, transactionValue))
   }
-  const rows = bucketsToRows(combined)
+  const rows = bucketsToRows(combined.map(sum => sum.rounded()))
 
   if (actual) {
     return { rows, mode: 'actual' }

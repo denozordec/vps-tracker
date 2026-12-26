@@ -45,7 +45,9 @@ describe('chart-analytics', () => {
     expect(convertCurrency(2, 'RUB', 'EUR', rates)).toBeCloseTo(2 / 85)
     expect(convertWithProviderRate(2, 'EUR', null, { baseCurrency: 'USD' }, rates))
       .toEqual({ value: 2, source: 'global', currency: 'USD' })
-    expect(convertWithProviderRate(2, 'EUR', { eurRate: '94,5' }, settings, rates).value).toBe(189)
+    expect(convertWithProviderRate(2, 'EUR', { baseCurrency: 'RUB', eurRate: '94,5' }, settings, rates).value).toBe(189)
+    expect(convertWithProviderRate(2, 'EUR', { eurRate: '94,5' }, settings, rates))
+      .toEqual({ value: 170, source: 'global', currency: 'RUB' })
     expect(convertWithProviderRate(2, 'GBP', null, settings, rates))
       .toEqual({ value: 2, source: 'no-rates', currency: 'GBP' })
   })
@@ -66,7 +68,7 @@ describe('chart-analytics', () => {
   })
 
   it('applies the account provider rate to both payments and debits', () => {
-    const providers = [{ id: 'p', name: 'host', apiType: 'billmanager' as const, eurRate: '95' }]
+    const providers = [{ id: 'p', name: 'host', apiType: 'billmanager' as const, baseCurrency: 'RUB', eurRate: '95' }]
     const providerAccounts = [{ id: 'a', name: 'account', providerId: 'p', balanceCurrency: 'EUR' }]
     const { transactionValue } = transactionAmounts({ settings, providers, providerAccounts }, null)
     const row = { id: '1', date: '2026-03-01', providerAccountId: 'a', currency: 'EUR', amount: 0.1 }

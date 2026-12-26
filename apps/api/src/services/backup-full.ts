@@ -79,6 +79,7 @@ function validDate(value: unknown) {
 
 function validHistory(table: string, row: Record<string, unknown>) {
   if (table === 'vps_tariff_history') return validDate(row.effectiveFrom)
+    && (row.billingState == null || ['paid', 'free', 'unknown'].includes(String(row.billingState)))
   if (table === 'financial_plans') return validDate(row.date)
   if (table === 'fx_rates') {
     if (!validDate(row.date) || !/^[A-Z]{3}$/.test(String(row.base))) return false
@@ -108,6 +109,12 @@ function validateTables(tables: unknown, legacy: boolean): BackupTables {
   for (const table of TABLE_ORDER_INSERT) {
     const rows = result[table]
     if (!Array.isArray(rows)) throw new InvalidBackupError(`Ожидался массив строк ${table}`)
+    // У старых копий версии 3 условий начисления ещё не было.
+    if (table === 'vps_tariff_history') {
+      for (const row of rows) if (row && typeof row === 'object' && !Array.isArray(row) && !Object.hasOwn(row, 'billingState')) {
+        row.billingState = null
+      }
+    }
     let columns = sqlite.pragma(`table_info(${table})`) as {
       name: string; pk: number; notnull: number; type: string
     }[]

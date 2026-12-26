@@ -1,17 +1,16 @@
-import { memo, useMemo } from 'react'
+import { memo, useContext, useMemo } from 'react'
 import { type NodeProps } from '@xyflow/react'
 import { ServerIcon } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
 import { cn } from '@cfdm/ui/lib/utils'
 import { Badge } from '@/components/reui/badge'
 import { CountryFlag } from '@/components/country-flag'
 import { StatusBadge } from '@/components/status-badge'
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { TopologyInventory } from '../inventory'
 import { vpsStatusLabel } from '@/lib/format'
 import { vpsHealth } from '@/lib/vps-details'
 import { IconTile } from '@/components/reui/icon-tile'
 import type { Vps } from '@/types/entities'
-import { aggregateCfdmServices, servicesForVps } from '../cfdm-services'
+import { servicesForVps } from '../cfdm-services'
 import { type VpsNodeData, vpsSpecsLine } from '../types'
 import { NodeSideHandles } from './node-side-handles'
 
@@ -29,16 +28,16 @@ function formatRate(vps: Vps): string | null {
 }
 
 function VpsNodeComponent({ data, selected }: NodeProps & { data: VpsNodeData }) {
-  const { data: snapshot } = useQuery(snapshotQueryOptions())
-  const vps = snapshot?.vps?.find((v) => v.id === data.vpsId) as Vps | undefined
+  const snapshot = useContext(TopologyInventory)
+  const vps = snapshot.vps.find(v => v.id === data.vpsId)
   const orphan = !vps
   const name = vps?.dns || vps?.ip || data.label || 'VPS'
   const rate = vps ? formatRate(vps) : null
   const health = vps ? vpsHealth(vps) : 'unknown'
   const location = [vps?.country, vps?.city, vps?.datacenter].filter(Boolean).join(' · ')
   const serviceChips = useMemo(
-    () => servicesForVps(aggregateCfdmServices(snapshot?.vpsDomains ?? []), data.vpsId),
-    [snapshot?.vpsDomains, data.vpsId],
+    () => servicesForVps(snapshot.services, data.vpsId),
+    [snapshot.services, data.vpsId],
   )
 
   return (

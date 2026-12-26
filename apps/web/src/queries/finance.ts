@@ -24,7 +24,7 @@ export function financeOptions<T>(space: string | null, path: 'report' | 'charts
   const url = '/api/finance/' + path + '?' + query.toString()
   return {
     queryKey: [...snapshotKeys.space(space), 'finance', getClaims()?.sub, url] as const,
-    queryFn: ({ signal }: { signal: AbortSignal }) => fetchApi<T>(url, { signal }, space),
+    queryFn: ({ signal }: { signal?: AbortSignal }) => fetchApi<T>(url, { signal }, space),
     staleTime: 30_000,
     refetchInterval: 30_000,
   }

@@ -1,7 +1,8 @@
 import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
+import { hasTariffRate } from './billing.js'
 import { toIsoCurrency } from './currency.js'
 import { isSyncApiType } from '../contracts/provider.js'
-import { calendarDaysBetween, ledgerBalances, paidUntilDates, type PaidUntilContext } from './paid-until.js'
+import { calendarDaysBetween, ledgerBalances, paidUntilForecast, type PaidUntilContext } from './paid-until.js'
 
 export const STALE_SYNC_HOURS = 48
 
@@ -87,13 +88,14 @@ export function expiryStats(input: PaidUntilContext, now = input.now ?? new Date
   let minRunwayDays: number | null = null
   let overdue = 0
   let expiringWithin7Days = 0
-  for (const date of paidUntilDates({ ...input, now }).values()) {
+  const { dates, needsRates } = paidUntilForecast({ ...input, now })
+  for (const date of dates.values()) {
     const days = calendarDaysBetween(date, now)
     if (days < 0) overdue++
     else if (days <= 7) expiringWithin7Days++
     minRunwayDays = Math.min(minRunwayDays ?? Infinity, Math.max(0, days))
   }
-  return { minRunwayDays, overdue, expiringWithin7Days }
+  return { minRunwayDays, overdue, expiringWithin7Days, needsRates }
 }
 
 export function countExpiringWithin7Days(input: InventoryHealthInput, now = input.now ?? new Date()): number {
@@ -112,11 +114,7 @@ export function computeInventoryHealth(input: InventoryHealthInput, expiry = exp
 
   const noRate = vps.filter((v) => {
     if (v.status !== 'active') return false
-    const dr = Number(v.dailyRate || 0)
-    const mr = Number(v.monthlyRate || 0)
-    const noMoney = (!Number.isFinite(dr) || dr <= 0) && (!Number.isFinite(mr) || mr <= 0)
-    const noCur = !(v.currency || '').trim()
-    return noMoney || noCur
+    return !hasTariffRate(v) || !v.currency?.trim()
   })
   if (noRate.length) {
     issues.push({ key: 'no-rate', title: 'Нет ставки или валюты', count: noRate.length, to: '/vps?health=no-rate' })

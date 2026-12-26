@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import type { FxMode } from '@cfdm/shared/utils/finance'
+import { MoneySum } from '@cfdm/shared/utils/money'
 import { ArrowUpRightIcon, CopyIcon } from 'lucide-react'
 
 import { Button } from '@cfdm/ui/components/button'
@@ -8,12 +9,12 @@ import { DetailPanel } from '@/components/reui-kit/detail-panel'
 import { IconTile } from '@/components/reui/icon-tile'
 import { transactionAmounts } from '@/lib/chart-analytics'
 import { copyText } from '@/lib/clipboard'
-import { toIsoCurrency } from '@/lib/format'
-import type { BalanceLedgerRow, DataSnapshot, Payment, RatesData } from '@/types/entities'
+import type { Entry } from '@/lib/finance-journal'
+import type { DataSnapshot, RatesData } from '@/types/entities'
 import { journalAmount, journalDate, journalOperation } from './finance-journal'
 
 interface TransactionSheetProps {
-  row: Payment | BalanceLedgerRow | null
+  row: Entry | null
   snapshot: DataSnapshot
   rates: RatesData | null
   mode?: FxMode
@@ -38,9 +39,10 @@ function Identifier({ label, value }: { label: string; value: string }) {
 export function TransactionSheet({ row, snapshot, rates, mode, onClose }: TransactionSheetProps) {
   if (!row) return null
   const { Icon, label } = journalOperation(row)
-  const { accounts, providerById, transactionCurrency, transactionValue } = transactionAmounts(snapshot, rates, mode)
+  const { accounts, providerById, transactionCurrency, transactionRate, base: appBase } = transactionAmounts(snapshot, rates, mode)
   const currency = transactionCurrency(row)
-  const base = toIsoCurrency(snapshot.settings[0]?.baseCurrency || 'RUB')
+  const base = row.currentBase ?? appBase
+  const rate = row.currentRate === undefined ? transactionRate(row) : row.currentRate
   const account = accounts.get(row.providerAccountId)
   const provider = account && providerById.get(account.providerId)
   const vpsId = 'vpsId' in row && row.vpsId
@@ -66,7 +68,7 @@ export function TransactionSheet({ row, snapshot, rates, mode, onClose }: Transa
               {currency !== base && (
                 <div>
                   <dt>{mode === 'historical' ? 'На дату операции' : 'В базовой валюте'} · {base}</dt>
-                  <dd>{journalAmount(row, base, transactionValue(row))}</dd>
+                  <dd>{journalAmount(row, base, new MoneySum().add(row.amount, rate).rounded())}</dd>
                 </div>
               )}
             </dl>

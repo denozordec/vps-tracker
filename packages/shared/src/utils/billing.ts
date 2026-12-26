@@ -1,4 +1,5 @@
 import { toIsoCurrency } from './currency.js'
+import { MoneySum } from './money.js'
 import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
 import type { PaidUntilVps, PaidUntilAccount } from './paid-until.js'
 
@@ -18,7 +19,7 @@ type Settings = { baseCurrency?: string | null }
 type Vps = PaidUntilVps & { providerId?: string | null }
 
 function tariffRateNumber(value: number | string | null | undefined): number | null {
-  if (value === '' || value == null) return null
+  if (value == null || !String(value).trim()) return null
   const n = Number(value)
   return Number.isFinite(n) ? n : null
 }
@@ -35,11 +36,11 @@ export function vpsTariffComparableDailyRate(vps: {
   const daily = tariffRateNumber(vps.dailyRate)
   const monthly = tariffRateNumber(vps.monthlyRate)
   if (vps.tariffType === 'daily') {
-    if (daily != null && daily > 0) return daily
+    if (daily != null && daily >= 0) return daily
     if (monthly != null && monthly > 0) return monthly / 30
     return 0
   }
-  if (monthly != null && monthly > 0) return monthly / 30
+  if (monthly != null && (monthly > 0 || (monthly === 0 && vps.tariffType === 'monthly'))) return monthly / 30
   if (daily != null && daily > 0) return daily
   return 0
 }
@@ -60,6 +61,11 @@ export function hasTariffRate(vps: Pick<PaidUntilVps, 'tariffType' | 'dailyRate'
   if (raw != null && String(raw).trim()) return Number.isFinite(Number(raw)) && Number(raw) >= 0
   const fallback = vpsTariffMonthlyBurn(vps)
   return !forecast && Number.isFinite(fallback) && fallback > 0
+}
+
+export function isFreeTariff(vps: Pick<PaidUntilVps, 'tariffType' | 'dailyRate' | 'monthlyRate'>) {
+  return vps.tariffType === 'daily' ? tariffRateNumber(vps.dailyRate) === 0
+    : vps.tariffType === 'monthly' && tariffRateNumber(vps.monthlyRate) === 0
 }
 
 export function effectiveVpsTariffCurrency(vps: Vps, provider?: Provider | null): string {
@@ -149,13 +155,10 @@ export function convertWithProviderRate(
   const fromCurrency = toIsoCurrency(currency || appBase)
   if (fromCurrency === appBase) return { value: safeAmount, currency: appBase, source: 'native' }
 
-  const usdRate = parseProviderFxRate(provider?.usdRate)
-  const eurRate = parseProviderFxRate(provider?.eurRate)
-  if (fromCurrency === 'USD' && Number.isFinite(usdRate)) {
-    return { value: safeAmount * usdRate, currency: appBase, source: 'provider' }
-  }
-  if (fromCurrency === 'EUR' && Number.isFinite(eurRate)) {
-    return { value: safeAmount * eurRate, currency: appBase, source: 'provider' }
+  // Котировка хостера выражена в его валюте. Без явной пары число неоднозначно.
+  if (provider?.baseCurrency?.trim() && appBase !== 'XXX' && toIsoCurrency(provider.baseCurrency) === appBase) {
+    const rate = parseProviderFxRate(fromCurrency === 'USD' ? provider.usdRate : fromCurrency === 'EUR' ? provider.eurRate : null)
+    if (Number.isFinite(rate)) return { value: safeAmount * rate, currency: appBase, source: 'provider' }
   }
   const converted = convertCurrency(safeAmount, fromCurrency, appBase, ratesData)
   return Number.isFinite(converted)
@@ -179,7 +182,7 @@ export function convertVpsMonthlyBurnToBase(
 }
 
 export function roundMoney(amount: number): number {
-  return Math.sign(amount) * Math.round((Math.abs(amount) + Number.EPSILON * Math.abs(amount)) * 100) / 100
+  return new MoneySum().add(amount).rounded()
 }
 
 export function dashboardTotals(

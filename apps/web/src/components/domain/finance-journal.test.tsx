@@ -63,6 +63,11 @@ it('показывает сумму списания, ID и доступност
     flushSync(() => root.render(<TransactionSheet {...props} rates={{ base: 'RUB', rates: { USD: 1 / 91 } }} />))
     expect(sheet.textContent).toContain('−' + formatCurrency(row.amount * 91, 'RUB'))
     expect(sheet.textContent).not.toContain('Нет курса')
+    flushSync(() => root.render(<TransactionSheet {...props} row={{ ...row, currentRate: 0.9, currentBase: 'EUR' }} rates={null} />))
+    expect(sheet.textContent).toContain('−' + formatCurrency(22.95, 'EUR'))
+    flushSync(() => root.render(<TransactionSheet {...props} row={{ ...row, currentRate: null, currentBase: 'EUR' }}
+      rates={{ base: 'USD', rates: { EUR: 0.9 } }} />))
+    expect(sheet.textContent).toContain('Нет курса')
     sheet.querySelector<HTMLButtonElement>('[data-slot="sheet-close"]')!.click()
     await vi.waitFor(() => expect(props.onClose).toHaveBeenCalledOnce())
   } finally {

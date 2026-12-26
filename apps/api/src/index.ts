@@ -13,6 +13,7 @@ import { dataRoutes } from './routes/data.js'
 import { inventoryRoutes } from './routes/inventory.js'
 import { financeRoutes } from './routes/finance.js'
 import { financialPlansRoutes } from './routes/financial-plans.js'
+import { planningRoutes } from './routes/planning.js'
 import { tariffHistoryRoutes } from './routes/tariff-history.js'
 import { vpsRoutes } from './routes/vps.js'
 import { providersRoutes } from './routes/providers.js'
@@ -85,6 +86,7 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   await app.register(inventoryRoutes)
   await app.register(financeRoutes)
   await app.register(financialPlansRoutes)
+  await app.register(planningRoutes)
   await app.register(tariffHistoryRoutes)
   await app.register(vpsRoutes)
   await app.register(providersRoutes)

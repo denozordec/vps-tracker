@@ -23,6 +23,7 @@ import {
   CalendarClockIcon,
 } from 'lucide-react'
 
+import { useEstimates } from '@/queries/planning'
 import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { dashboardTotals } from '@cfdm/shared/utils/billing'
 import { OpsDashboard, QuickActionGrid, type KpiStatCard, type QuickActionItem } from '@/components/reui-kit'
@@ -141,14 +142,15 @@ function DashboardPage() {
   const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const { estimates, today } = useEstimates()
   const providerById = useMemo(() => providerByIdMap(snapshot?.providers ?? []), [snapshot?.providers])
 
   const health = useMemo(() => {
     if (!snapshot) return null
-    const input = { ...snapshot, rates: ratesData, now: new Date(dataUpdatedAt) }
-    const expiry = expiryStats(input)
+    const input = { ...snapshot, estimates, rates: ratesData, now: new Date(dataUpdatedAt) }
+    const expiry = expiryStats(input, today)
     return { ...expiry, issues: computeInventoryHealth(input, expiry) }
-  }, [snapshot, dataUpdatedAt, ratesData])
+  }, [snapshot, dataUpdatedAt, ratesData, estimates, today])
   const totals = useMemo(() => snapshot && dashboardTotals(snapshot, ratesData), [snapshot, ratesData])
 
   return (

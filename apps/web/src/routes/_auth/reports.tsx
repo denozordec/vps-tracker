@@ -1,13 +1,11 @@
-import { toast } from 'sonner'
 import { calendarDate } from '@cfdm/shared/utils/paid-until'
 import { vpsCoverage, coverageLabels } from '@cfdm/shared/utils/coverage'
 import type { ExpensePeriod, ReportSummary } from '@cfdm/shared/contracts/finance-report'
-import type { DataSnapshot, RatesData } from '@/types/entities'
 import { useSpaceId } from '@/lib/space'
 import { financeOptions, useFinanceDay } from '@/queries/finance'
 import { FinanceCoverage } from '@/components/domain/finance-coverage'
 import { SelectField } from '@/components/select-field'
-import { transactionAmounts } from '@/lib/chart-analytics'
+import { useReportDetail } from '@/queries/report-detail'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
@@ -37,8 +35,6 @@ import {
   type ReportsFiltersState,
 } from '@/components/reports-filters-toolbar'
 import { exportVpsCsv } from '@/lib/export-csv'
-import { downloadFinanceCsv } from '@/lib/finance-csv'
-import { financeReport, financeReportRows } from '@/lib/finance-reports'
 import { formatCurrency, vpsTariffMonthlyBurn } from '@/lib/format'
 import {
   filterVpsByProjectKeys,
@@ -62,8 +58,6 @@ export const Route = createFileRoute('/_auth/reports')({
   component: ReportsPage,
 })
 
-type Detail = Pick<DataSnapshot, 'payments' | 'balanceLedger'> & { rates: RatesData | null }
-
 function comparisonPeriod(period: ExpensePeriod) {
   return { start: calendarDate(period.start)!, end: calendarDate(period.end)!, total: period.total ?? NaN,
     missing: period.missing, months: { size: period.months }, expenses: { length: period.count } }
@@ -77,7 +71,6 @@ function ReportsPage() {
   const inventory = useQuery(inventoryQueryOptions(spaceId))
   const snapshot = inventory.data
   const settings = snapshot?.settings?.[0]
-  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl, spaceId))
   const mode = search.mode ?? 'current'
   const projects = useMemo(() => snapshot?.serverProjects ?? [], [snapshot?.serverProjects])
   const filters = useMemo(() => ({
@@ -104,22 +97,14 @@ function ReportsPage() {
   for (const id of filters.projectKeys) params.append('project', id)
   const summary = useQuery({ ...financeOptions<ReportSummary>(spaceId, 'report', params), enabled: !!snapshot })
   const report = summary.data
-  params.set('detail', '1')
-  const details = useQuery({ ...financeOptions<Detail>(spaceId, 'report', params),
-    enabled: !!snapshot && search.view === 'changes' })
-  const makeReport = (data: Detail) => financeReport(snapshot && { ...snapshot, ...data },
-    transactionAmounts(snapshot, data.rates, mode), filteredVps, projectOnly, filters.period, calendarDate(today)!)
-  const detail = details.data && search.view === 'changes' ? makeReport(details.data) : null
-  const exportOperations = async () => {
-    const result = await details.refetch()
-    if (result.isError || !result.data) return toast.error('Не удалось получить операции для экспорта')
-    const rows = financeReportRows(makeReport(result.data).operations, currency)
-    if (!rows.length) return toast.info('Нет операций за выбранный период')
-    downloadFinanceCsv('operations-' + filters.period + '-' + mode + '.csv', rows)
-  }
+  const { details, detail, download } = useReportDetail({ snapshot, spaceId, enabled: search.view === 'changes',
+    filteredVps, projectOnly, today, mode, period: filters.period, params })
 
-  const coverage = useMemo(() => snapshot && vpsCoverage({ ...snapshot, vps: filteredVps }, ratesData),
-    [filteredVps, snapshot, ratesData])
+  const localCoverage = useMemo(() => snapshot && vpsCoverage({ ...snapshot, vps: filteredVps }, null),
+    [filteredVps, snapshot])
+  const { data: ratesData = null } = useQuery(ratesQueryOptions(localCoverage?.missing.fx.length ? settings?.ratesUrl : undefined, spaceId))
+  const coverage = useMemo(() => ratesData && snapshot ? vpsCoverage({ ...snapshot, vps: filteredVps }, ratesData) : localCoverage,
+    [filteredVps, snapshot, ratesData, localCoverage])
   const exportCsv = () => {
     if (!snapshot) return
     const suffix =
@@ -183,7 +168,7 @@ function ReportsPage() {
             <DownloadIcon data-icon="inline-start" /> <span className="max-[390px]:sr-only">Экспорт </span>CSV <ChevronDownIcon data-icon="inline-end" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={!count || details.isFetching} onClick={() => void exportOperations()}>
+            <DropdownMenuItem disabled={!count || details.isFetching || download.isPending} onClick={() => download.mutate()}>
               <ReceiptTextIcon /> Операции за период · {count}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={!filteredVps.length} onClick={exportCsv}>
@@ -236,7 +221,8 @@ function ReportsPage() {
             <section aria-label="Расходы за период" className="report-payments">
               <ReportComparison report={{ ...report, current: comparisonPeriod(report.current),
                 previous: report.previous && comparisonPeriod(report.previous) }} currency={currency} projectOnly={projectOnly} />
-              {showBreakdown && <ReportPie rows={report.types.map(row => ({ ...row, amount: row.amount ?? NaN }))} baseCurrency={currency} description={description} expenses />}
+              {showBreakdown && <ReportPie rows={report.types.map(row => ({ ...row, amount: row.amount ?? NaN }))}
+                total={report.current.total ?? NaN} baseCurrency={currency} description={description} expenses />}
             </section>
             {showBreakdown && (
               <section aria-label="Распределение расходов" className="report-expenses">
@@ -256,7 +242,7 @@ function ReportsPage() {
               <ReportPaymentTrend data={report.paymentMonths.map(row => ({ ...row, amount: row.amount ?? NaN }))}
                 period={filters.period} baseCurrency={currency} />
               <ReportPie rows={report.paymentTypes.map(row => ({ ...row, amount: row.amount ?? NaN }))}
-                baseCurrency={currency} description={description} />
+                total={report.paymentTotal ?? NaN} baseCurrency={currency} description={description} />
             </section>
             <section aria-label="Ежемесячные расходы на активные VPS" className="report-expenses">
               <ProjectExpenseChart {...expenseProps} projects={projects} />

@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto'
 import type { FastifyPluginAsync } from 'fastify'
 import { getCurrentSpaceId } from '@cfdm/db'
-import { getInventorySnapshot, getVpsHistory, vpsDomainsRepository } from '@cfdm/db/repositories/snapshot'
+import {
+  activeTariffsRepository, getInventorySnapshot, getVpsHistory, paymentsRepository,
+  syncLogRepository, vpsDomainsRepository,
+} from '@cfdm/db/repositories/snapshot'
 import { localDateKey } from '@cfdm/shared/utils/paid-until'
-import { dataRevision } from '../services/revisions.js'
+import { inventoryRevision } from '../services/revisions.js'
+import { snapshotCache } from '../services/snapshot-cache.js'
 import { dashboardSnapshot } from '../services/dashboard-stats.js'
 
 function digest(value: unknown) {
@@ -13,41 +17,45 @@ function digest(value: unknown) {
 type Version = {
   scope: string
   rows: Map<string, { hash: string; status: string | null }>
+  statuses?: Map<string, string | null>
   metadata: string
 }
 
 export const inventoryRoutes: FastifyPluginAsync = async (app) => {
   // Храним только отпечатки. После вытеснения или перезапуска отправим свежий инвентарь.
-  const versions = new Map<string, Version>()
-  let retainedRows = 0
+  const versions = snapshotCache<Version>(32, 50_000)
 
   app.get<{ Querystring: { since?: string } }>('/api/inventory', async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
-    const user = request.authUser?.id
-    const scope = JSON.stringify([user, getCurrentSpaceId(), request.spaceRole])
+    const user = request.authUser
+    const { id: versionId, epoch, health: transition } = inventoryRevision(user?.id)
+    const scope = digest([epoch, user?.id, user?.permissions, user?.isAdmin, getCurrentSpaceId(), request.spaceRole])
     const now = new Date()
-    const versionId = dataRevision(user, 'inventory')
-    const revision = digest([scope, versionId, localDateKey(now)])
+    const revisionFor = (id: string) => digest([scope, id, localDateKey(now)])
+    const revision = revisionFor(versionId)
     const base = request.query.since
     if (base === revision) return reply.code(204).send()
     const previous = base ? versions.get(base) : undefined
+    const cached = versions.get(revision)
+    if (transition && previous?.scope === scope && base === revisionFor(transition.previous)
+        && previous.rows.has(transition.id)) {
+      const { id, status } = transition
+      if (!cached) {
+        // Share row fingerprints without mutating the base held by another tab.
+        const statuses = new Map(previous.statuses).set(id, status)
+        versions.set(revision, { ...previous, statuses }, previous.rows.size + statuses.size)
+      }
+      return { base, revision, vps: [], health: [[id, status]] }
+    }
     const { vps, ...metadata } = getInventorySnapshot(dashboardSnapshot(now, versionId))
-    const version = {
+    const version = cached ?? {
       scope,
       rows: new Map(vps.map(({ lastHealthStatus, ...row }) => [
         row.id, { hash: digest(row), status: lastHealthStatus },
       ])),
       metadata: digest(metadata),
     }
-    if (!versions.has(revision)) {
-      versions.set(revision, version)
-      retainedRows += vps.length
-      while (versions.size > 32 || retainedRows > 50_000) {
-        const oldest = versions.keys().next().value!
-        retainedRows -= versions.get(oldest)!.rows.size
-        versions.delete(oldest)
-      }
-    }
+    if (!cached) versions.set(revision, version, vps.length)
     if (previous?.scope !== scope) return { ...metadata, revision, vps }
 
     const oldIds = [...previous.rows.keys()]
@@ -56,7 +64,8 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
     const changed = vps.filter(row => {
       const old = previous.rows.get(row.id)
       if (!old || old.hash !== version.rows.get(row.id)!.hash) return true
-      if (old.status !== row.lastHealthStatus) health.push([row.id, row.lastHealthStatus])
+      const status = previous.statuses?.has(row.id) ? previous.statuses.get(row.id) : old.status
+      if (status !== row.lastHealthStatus) health.push([row.id, row.lastHealthStatus])
       return false
     })
     return {
@@ -69,6 +78,9 @@ export const inventoryRoutes: FastifyPluginAsync = async (app) => {
   })
 
   app.get('/api/inventory/domains', async () => vpsDomainsRepository.list())
+  app.get('/api/inventory/tariffs', async () => activeTariffsRepository.list())
+  app.get('/api/inventory/sync-log', async () => syncLogRepository.listRecent(50))
+  app.get('/api/inventory/payment-dates', async () => paymentsRepository.latestDatesByVps())
 
   app.get<{ Params: { id: string } }>('/api/inventory/:id/history', async (request, reply) => {
     const details = getVpsHistory(request.params.id)

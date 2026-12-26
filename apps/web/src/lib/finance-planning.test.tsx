@@ -1,6 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from '@tanstack/react-router'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FinancialPlan } from '@cfdm/shared/contracts/financial-plan'
 import { vpsTariffComparableDailyRate, vpsTariffMonthlyBurn } from '@cfdm/shared/utils/billing'
 import { vpsCoverage } from '@cfdm/shared/utils/coverage'
@@ -9,6 +9,8 @@ import { expenseForecast, forecastHorizons } from '@cfdm/shared/utils/forecast'
 import { calendarDate, localDateKey, paidUntilDates } from '@cfdm/shared/utils/paid-until'
 import { calendarCost, calendarMonth, shiftDay, type TariffChange } from '@cfdm/shared/utils/planning'
 import { costVariance, reconcileCosts } from '@cfdm/shared/utils/reconciliation'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { reconciliationQueryOptions } from '@/queries/planning'
 import { CostReconciliation } from '@/components/domain/cost-reconciliation'
 import { BudgetReport } from '@/components/domain/planning-reports'
 import { snapshotFixture } from '@/test/snapshot'
@@ -24,7 +26,7 @@ const monthly: Vps = { ...daily, id: 'm', monthlyRate: 310, tariffType: 'monthly
 const data: DataSnapshot = { ...fixture, vps: [daily], providerAccounts: [account], providers: [provider], payments: [], balanceLedger: [] }
 const jan = new Date(2025, 0, 1)
 const payment: Payment = { id: 'p', type: 'daily_debit', amount: 350, date: '2025-01-02', currency: 'RUB', providerAccountId: 'a', vpsId: 'v' }
-const history: TariffChange[] = [{ ...daily, source: 'manual', effectiveFrom: '2025-01-01', vpsId: 'v' }]
+const history: TariffChange[] = [{ ...daily, source: 'manual', effectiveFrom: '2025-01-01', vpsId: 'v', billingState: 'paid' }]
 const usd = { base: 'RUB', rates: { USD: 0.01 } }
 
 describe('Календарные границы и сопоставимая оценка', () => {
@@ -47,8 +49,9 @@ describe('Оценка остатка API', () => {
   const snapshot = { ...data, vps: [daily, { ...daily, id: 'v2', projectId: 'p2', dailyRate: 20 }],
     providerAccounts: [{ ...account, balanceApi: 1000 }] }
   const today = shiftDay(jan, 3)
+  const sharedHistory = [...history, { ...history[0], vpsId: 'v2', dailyRate: 20 }]
   it('вычитает 90 за три полных дня на общем аккаунте и согласуется со сроком', () => {
-    const estimates = estimatedBalances(snapshot, null, [], today)
+    const estimates = estimatedBalances(snapshot, null, sharedHistory, today)
     expect(estimates.get('a')?.amount).toBe(910)
     expect(localDateKey(paidUntilDates({ ...snapshot, estimates, now: today }).get('v')!)).toBe('2025-02-03')
     expect(snapshot.providerAccounts[0].balanceApi).toBe(1000)
@@ -60,7 +63,7 @@ describe('Оценка остатка API', () => {
     const balances = estimatedBalances({ ...snapshot,
       payments: [debit, credit, { ...credit, id: 'future', date: '2025-01-05' }, { ...credit, id: 'later', date: '2025-01-04T22:00:00' }],
       balanceLedger: [{ ...debit, direction: 'debit' }, { ...credit, direction: 'credit' }],
-    }, null, [], today)
+    }, null, sharedHistory, today)
     expect(balances.get('a')?.amount).toBe(960)
   })
 
@@ -69,7 +72,7 @@ describe('Оценка остатка API', () => {
       { ...account, balanceApi: 0, balanceUpdatedAt: '2025-01-03' },
       { ...account, id: 'b', balanceApi: null },
       { ...account, id: 'c', balanceUpdatedAt: undefined },
-    ] }, null, [], today)
+    ] }, null, history, today)
     expect(estimates.get('a')?.amount).toBe(-10)
     expect(estimates.get('b')).toMatchObject({ amount: null, reason: 'Нет баланса API' })
     expect(estimates.get('c')).toMatchObject({ amount: null, reason: 'Нет даты обновления' })
@@ -186,10 +189,15 @@ describe('Сверка', () => {
   it('отображает итог сверки и ограничения в таблице', async () => {
     const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() })
     await router.load()
-    const html = renderToStaticMarkup(<RouterContextProvider router={router}>
-      <CostReconciliation data={{ ...data, payments: [payment] }} today={end} history={history} rates={null}
+    vi.stubGlobal('localStorage', { getItem: () => null })
+    const client = new QueryClient()
+    const range = reconciliationQueryOptions(localDateKey(shiftDay(end, -29)), localDateKey(end))
+    client.setQueryData(range.queryKey, { payments: [payment], balanceLedger: [], history })
+    const html = renderToStaticMarkup(<QueryClientProvider client={client}><RouterContextProvider router={router}>
+      <CostReconciliation data={data} today={end} rates={null}
         currency="RUB" selected={planningSelection(data, {})} accounts={new Map()} controls={null} />
-    </RouterContextProvider>)
+    </RouterContextProvider></QueryClientProvider>)
+    vi.unstubAllGlobals()
     expect(html).toContain('Сверка стоимости VPS')
     expect(html).toContain('+16,67')
     expect(html).toContain('Ставки и строки')

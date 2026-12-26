@@ -10,7 +10,7 @@ import { DataHint } from '@/components/data-hint'
 import { ProviderHealth, ProviderImpact } from '@/components/domain/provider-impact'
 import { providerInventory } from '@/lib/provider-impact'
 import { formatCurrency } from '@/lib/format'
-import { ratesQueryOptions, snapshotQueryOptions } from '@/queries/snapshot'
+import { ratesQueryOptions, useInventorySection } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
 import { SectionHeading } from '@/components/section-heading'
@@ -36,14 +36,13 @@ const providerSearch = z.object({
 
 export const Route = createFileRoute('/_auth/providers')({
   validateSearch: search => providerSearch.parse(search),
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: ProvidersPage,
 })
 
 function ProvidersPage() {
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const search = Route.useSearch()
+  const { data: snapshot, isLoading, isError, error, refetch } = useInventorySection('vpsDomains', search.view === 'impact')
   const [open, setOpen] = useState(false)
   const [formDefaults, setFormDefaults] = useState<ProviderFormValues>(providerFormDefaults())
 
@@ -91,7 +90,6 @@ function ProvidersPage() {
     setOpen(true)
   }
 
-  const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const { data: rates = null } = useQuery(ratesQueryOptions(snapshot?.settings[0]?.ratesUrl))
   const { rows, monthly, currency } = useMemo(() => snapshot

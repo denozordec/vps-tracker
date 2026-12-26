@@ -72,6 +72,7 @@ describe('GET /api/inventory', () => {
     expect(full.statusCode).toBe(200)
     let current = full.json<Inventory>()
     expect(current.vps).toHaveLength(500)
+    db.exec("UPDATE vps SET last_health_checked_at = '2026-01-31' WHERE id = 'v1'")
     const unchanged = await get(current.revision)
     expect([unchanged.statusCode, unchanged.body]).toEqual([204, ''])
 
@@ -130,6 +131,30 @@ describe('GET /api/inventory', () => {
     vpsGrantsRepository.delete(shared.id)
     expect(applyInventoryDelta(edit, (await get(edit.revision, space)).json())?.vps).toEqual([])
     expect((await get('expired', space)).json()).toEqual((await get('', space)).json())
+  })
+
+  it('keeps tariffs, the last 50 syncs and per-server payment dates scoped and separate', async () => {
+    const space = spacesRepository.create({ name: 'Other', slug: 'other' }).id
+    vpsRepository.create({ providerId: 'prov-1', providerAccountId: 'acc-1' }, 'v1')
+    vpsGrantsRepository.create({ vpsId: 'v1', fromSpaceId: MAIN_SPACE_ID, toSpaceId: space, permission: 'read' })
+    getSqlite().exec(`
+      INSERT INTO payments (id, type, date, amount, providerAccountId, vpsId) VALUES
+        ('new','direct','2026-03-02',20,'acc-1','v1'), ('old','direct','2026-02-01',10,'acc-1','v1'),
+        ('topup','provider_balance_topup','2026-03-03',30,'acc-1',NULL);
+      INSERT INTO active_tariffs(id, providerAccountId, providerId, externalId) VALUES ('t','acc-1','prov-1','1');
+      WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<51)
+      INSERT INTO sync_log(id, accountId, startedAt, status)
+        SELECT 's'||i, 'acc-1', datetime('2026-01-01', '+'||i||' minutes'), 'ok' FROM seq
+    `)
+    const full = (await app.inject('/api/data')).json()
+    expect(full.syncLog).toHaveLength(50)
+    expect(full.activeTariffs).toHaveLength(1)
+    const read = async (part: string, spaceId = MAIN_SPACE_ID) =>
+      (await app.inject({ url: '/api/inventory/' + part, headers: { 'x-space-id': spaceId } })).json()
+    expect(await read('sync-log')).toEqual(full.syncLog)
+    expect(await read('tariffs')).toEqual(full.activeTariffs)
+    expect(await read('payment-dates')).toEqual([{ vpsId: 'v1', date: '2026-03-02' }])
+    for (const part of ['sync-log', 'tariffs', 'payment-dates']) expect(await read(part, space)).toEqual([])
   })
 
   it('applies manual and scheduled sync, including skipped updates and deleted rows', async () => {

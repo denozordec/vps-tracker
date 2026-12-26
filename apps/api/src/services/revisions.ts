@@ -14,7 +14,7 @@ const inputs: Record<Scope, string[]> = {
   inventory,
   finance: [
     ...access, ...accounts, 'vps', 'payments', 'active_tariffs',
-    'financial_plans', 'vps_tariff_history', 'fx_rates',
+    'vps_tariff_history', 'fx_rates',
   ],
   monitoring: [...access, 'vps', 'vps_health_checks'],
 }
@@ -56,7 +56,8 @@ function install(db: Sqlite) {
   const columns = scopes.map(scope => `"${scope}" INTEGER NOT NULL DEFAULT 0`)
   db.transaction(() => {
     // TEMP counters roll back with writes and never enter a backup or touch another connection.
-    db.exec(`CREATE TEMP TABLE api_revisions (spaceId TEXT PRIMARY KEY, ${columns}) WITHOUT ROWID`)
+    db.exec(`CREATE TEMP TABLE api_revisions (spaceId TEXT PRIMARY KEY, ${columns},
+      healthRevision INTEGER, healthId TEXT, healthStatus TEXT) WITHOUT ROWID`)
     for (const table of new Set(Object.values(inputs).flat())) {
       const affected = scopes.filter(scope => inputs[scope].includes(table))
       const names = affected.map(scope => `"${scope}"`)
@@ -66,17 +67,27 @@ function install(db: Sqlite) {
           if (table !== 'vps' || event !== 'UPDATE') return '1'
           return vpsFields[scope].map(k => `OLD.${k} IS NOT NEW.${k}`).join(' OR ')
         })
+        // Only the immediately preceding inventory revision can use this transition.
+        const spaces = affectedSpaces(table, event)
+        const transition = table === 'vps' && event === 'UPDATE' ? `
+          UPDATE api_revisions SET healthRevision=inventory, healthId=NEW.id, healthStatus=NEW.last_health_status
+          WHERE OLD.last_health_status IS NOT NEW.last_health_status
+            AND ${vpsFields.inventory.filter(k => k !== 'last_health_status').map(k => `OLD.${k} IS NEW.${k}`).join(' AND ')}
+            AND spaceId IN (${spaces});` : ''
         db.exec(`CREATE TEMP TRIGGER revision_${table}_${event} AFTER ${event} ON main.${table} BEGIN
           INSERT INTO api_revisions (spaceId, ${names})
           SELECT coalesce(nullif(target, ''), '${MAIN_SPACE_ID}'), ${increments}
-          FROM (${affectedSpaces(table, event)}) WHERE true
+          FROM (${spaces}) WHERE true
           ON CONFLICT(spaceId) DO UPDATE SET ${updates};
+          ${transition}
         END`)
       }
     }
   })()
   // Other connections do not run our TEMP triggers. Any external commit forces a fresh read.
-  const query = db.prepare<[string], Record<Scope | 'data_version', number | null>>(
+  const query = db.prepare<[string], Record<Scope | 'data_version' | 'healthRevision', number | null> & {
+    healthId: string | null; healthStatus: string | null
+  }>(
     'SELECT * FROM pragma_data_version LEFT JOIN temp.api_revisions ON spaceId = ?',
   )
   return { epoch: randomUUID(), query }
@@ -84,10 +95,10 @@ function install(db: Sqlite) {
 
 const connections = new WeakMap<Sqlite, ReturnType<typeof install>>()
 
-export function dataRevision(userId: string | undefined, scope: Scope = 'all'): string {
+function revisionState(userId: string | undefined, scope: Scope) {
   const db = getSqlite()
   // Never reuse a token for an uncommitted state, or install TEMP tables inside a caller's rollback.
-  if (db.inTransaction) return randomUUID()
+  if (db.inTransaction) return { id: randomUUID(), epoch: randomUUID() }
   let state = connections.get(db)
   if (!state) {
     state = install(db)
@@ -95,7 +106,20 @@ export function dataRevision(userId: string | undefined, scope: Scope = 'all'): 
   }
   const spaceId = getCurrentSpaceId()
   const version = state.query.get(spaceId)!
-  return createHash('sha256')
-    .update(JSON.stringify([state.epoch, spaceId, userId, scope, version.data_version, version[scope] ?? 0]))
+  const token = (count: number) => createHash('sha256')
+    .update(JSON.stringify([state.epoch, spaceId, userId, scope, version.data_version, count]))
     .digest('base64url')
+  const count = version[scope] ?? 0
+  const health = scope === 'inventory' && version.healthId && version.healthRevision === count
+    ? { previous: token(count - 1), id: version.healthId, status: version.healthStatus }
+    : undefined
+  return { id: token(count), epoch: state.epoch, health }
+}
+
+export function dataRevision(userId: string | undefined, scope: Scope = 'all'): string {
+  return revisionState(userId, scope).id
+}
+
+export function inventoryRevision(userId: string | undefined) {
+  return revisionState(userId, 'inventory')
 }

@@ -4,7 +4,10 @@ import type { FinanceOperation } from './finance.js'
 import { calendarDate, calendarDaysBetween, type PaidUntilAccount, type PaidUntilVps } from './paid-until.js'
 
 export type Tariff = Pick<PaidUntilVps, 'tariffType' | 'currency' | 'dailyRate' | 'monthlyRate'>
-export type TariffChange = Tariff & { vpsId: string; effectiveFrom: string; source: string }
+export type TariffChange = Tariff & {
+  vpsId: string; effectiveFrom: string; source: string; billingState?: 'paid' | 'free' | 'unknown' | null
+}
+export const unknownBilling = 'Неизвестны условия начисления'
 export type PlanningSnapshot = {
   vps: (PaidUntilVps & { providerId: string; providerAccountId: string; createdAt?: string | null })[]
   providers: (Provider & { id: string })[]
@@ -60,7 +63,8 @@ export function groupTariffs(changes: TariffChange[]) {
 }
 
 export function tariffIntervals(changes: TariffChange[], start: Date, end: Date) {
-  const intervals = []
+  const intervals: { change: TariffChange; start: Date; end: Date }[] = []
+  if (start >= end) return intervals
   for (let i = 0; i < changes.length; i++) {
     const change = changes[i]
     const date = calendarDate(change.effectiveFrom)

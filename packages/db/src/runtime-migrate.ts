@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { consolidateAllProviderApiSources } from './maintenance/consolidate-api.js'
+import { extendedSnapshotRow } from './snapshot-columns.js'
 import { installFinanceHistory } from './finance-history.js'
 
 const MAIN_SPACE_ID = 'space-main'
@@ -398,6 +399,8 @@ const COLUMN_MIGRATIONS: string[] = [
     ['fxRate REAL', 'fxBase TEXT', 'fxSource TEXT', 'fxDate TEXT', 'serviceFrom TEXT', 'serviceUntil TEXT']
       .map(column => `ALTER TABLE ${table} ADD COLUMN ${column}`)),
   `ALTER TABLE vps ADD COLUMN customData TEXT`,
+  `ALTER TABLE vps ADD COLUMN status TEXT`,
+  `ALTER TABLE vps_tariff_history ADD COLUMN billingState TEXT CHECK (billingState IN ('paid','free','unknown'))`,
   `ALTER TABLE vps ADD COLUMN last_health_status TEXT`,
   `ALTER TABLE vps ADD COLUMN last_health_checked_at TEXT`,
   `ALTER TABLE settings ADD COLUMN notifyVpsDownEnabled INTEGER`,
@@ -431,6 +434,8 @@ const COLUMN_MIGRATIONS: string[] = [
   `ALTER TABLE server_projects ADD COLUMN spaceId TEXT`,
   `ALTER TABLE vps ADD COLUMN spaceId TEXT`,
   `ALTER TABLE payments ADD COLUMN spaceId TEXT`,
+  // Legacy payment tables may predate classification. Do not invent a type for existing rows.
+  `ALTER TABLE payments ADD COLUMN type TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE balance_ledger ADD COLUMN spaceId TEXT`,
   `ALTER TABLE settings ADD COLUMN spaceId TEXT`,
   `ALTER TABLE vps_domains ADD COLUMN spaceId TEXT`,
@@ -600,11 +605,14 @@ export function ensureRuntimeSchema(sqlite: Database.Database): void {
     CREATE INDEX IF NOT EXISTS vps_account ON vps(providerAccountId);
     CREATE INDEX IF NOT EXISTS payments_account ON payments(providerAccountId);
     CREATE INDEX IF NOT EXISTS payments_space_date ON payments(spaceId, date);
+    CREATE INDEX IF NOT EXISTS payments_space_account_currency_date ON payments(spaceId, providerAccountId, currency, type, amount, date);
     CREATE INDEX IF NOT EXISTS ledger_space_date ON balance_ledger(spaceId, date);
     CREATE INDEX IF NOT EXISTS ledger_space_account_currency_date ON balance_ledger(spaceId, providerAccountId, currency, direction, amount, date);
     DROP INDEX IF EXISTS ledger_space_account_currency;
     CREATE INDEX IF NOT EXISTS balance_ledger_pending_fx ON balance_ledger(spaceId, fxDate) WHERE fxRate IS NULL AND fxDate IS NOT NULL;
     CREATE INDEX IF NOT EXISTS payments_pending_fx ON payments(spaceId, fxDate) WHERE fxRate IS NULL AND fxDate IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS payments_snapshot_extra ON payments(spaceId) WHERE ${extendedSnapshotRow};
+    CREATE INDEX IF NOT EXISTS balance_ledger_snapshot_extra ON balance_ledger(spaceId) WHERE ${extendedSnapshotRow};
     CREATE INDEX IF NOT EXISTS ipregion_space_probe_created ON ipregion_runs(spaceId, probePublicIp, createdAt, id);
     CREATE INDEX IF NOT EXISTS ipregion_space_created ON ipregion_runs(spaceId, createdAt, id);
     CREATE INDEX IF NOT EXISTS censorcheck_space_probe_created ON censorcheck_runs(spaceId, probePublicIp, createdAt, id);

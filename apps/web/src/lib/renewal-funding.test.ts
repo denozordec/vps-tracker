@@ -17,6 +17,13 @@ const data = { ...demo, providerAccounts: [account],
 const plan = (horizon: number, snapshot: DataSnapshot = data) =>
   fundingForSchedule(snapshot, buildRenewalSchedule(snapshot, null, today, horizon))
 
+it('проверяет давность снимка на момент обновления, даже если календарный день не изменился', () => {
+  const schedule = buildRenewalSchedule(data, null, new Date(2026, 11, 17), 30)
+  const cutoff = +today + 48 * 3600000
+  expect(fundingForSchedule(data, schedule, cutoff).get(account.id)?.state).toBe('short')
+  expect(fundingForSchedule(data, schedule, cutoff + 1).get(account.id)?.state).toBe('check')
+})
+
 it('показывает первое непокрытое продление с учётом просрочки и всех VPS в этот день', () => {
   const firstShortfall = new Date(2026, 11, 22)
   expect(plan(7).get(account.id)).toMatchObject({
@@ -41,7 +48,7 @@ it('не переносит остаток между аккаунтами од�
 })
 
 it('при неполной ставке не оставляет ложную дату нехватки или сумму к пополнению', () => {
-  const accounts = plan(30, { ...data, vps: [...data.vps, { ...data.vps[0], id: 'unknown', monthlyRate: 0 }] })
+  const accounts = plan(30, { ...data, vps: [...data.vps, { ...data.vps[0], id: 'unknown', monthlyRate: null }] })
   expect(accounts.get(account.id)).toMatchObject({ state: 'check', firstShortfall: null, gap: null })
   expect(topUpTotals(accounts).size).toBe(0)
 })
@@ -50,4 +57,11 @@ it('учитывает валюту баланса API при несовпаде
   const accounts = plan(30, { ...data, providerAccounts: [{ ...account, balance_currency: 'USD' }] })
   expect(accounts.get(account.id)).toMatchObject({ currency: 'USD', state: 'check', gap: null })
   expect(topUpTotals(accounts).size).toBe(0)
+})
+
+it('не приписывает долг бесплатным тарифам и не считает пустой счёт полностью покрытым', () => {
+  const free = { ...data.vps[0], id: 'free', monthlyRate: 0, dailyRate: 30 }
+  const daily = { ...free, id: 'free-daily', tariffType: 'daily' as const, dailyRate: 0, monthlyRate: 300 }
+  expect(plan(30, { ...data, vps: [free, daily] }).size).toBe(0)
+  expect(plan(30, { ...data, vps: [free, daily, ...data.vps] })).toEqual(plan(30))
 })

@@ -3,6 +3,7 @@ import { paymentsRepository } from '@cfdm/db/repositories/payments'
 import { paymentPatchSchema, paymentSchema } from '@cfdm/shared/contracts/payment'
 import { periodError, validServicePeriod } from '@cfdm/shared/contracts/service-period'
 import { journalHandler, journalReferencesValid } from '../services/finance-journal.js'
+import { completePostingRate } from '../services/rates.js'
 
 export const paymentsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/payments', async () => paymentsRepository.list())
@@ -16,7 +17,8 @@ export const paymentsRoutes: FastifyPluginAsync = async (app) => {
     if (!journalReferencesValid(parsed.data)) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Аккаунт или VPS недоступен' } })
     }
-    return reply.code(201).send(paymentsRepository.create(parsed.data))
+    const row = paymentsRepository.create(parsed.data)
+    return reply.code(201).send(await completePostingRate(row, paymentsRepository.get))
   })
 
   app.put<{ Params: { id: string } }>('/api/payments/:id', async (req, reply) => {

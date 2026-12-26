@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -29,11 +30,12 @@ import {
 import '@xyflow/react/dist/style.css'
 import './topology.css'
 import { toPng } from 'html-to-image'
-import { useQuery } from '@tanstack/react-query'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 import { cn } from '@cfdm/ui/lib/utils'
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { useInventorySection } from '@/queries/snapshot'
+import { QueryState } from '@/components/query-state'
+import { TopologyInventory } from './inventory'
 import { topologyNodeTypes } from './node-types'
 import { topologyEdgeTypes } from './edge-types'
 import { TopologyPalette, parsePaletteDrag, shapeLabel } from './palette'
@@ -109,11 +111,7 @@ function TopologyEditorInner({
   const wrapperRef = useRef<HTMLDivElement>(null)
   const { screenToFlowPosition, fitView, zoomIn, zoomOut, getViewport, setViewport, getNodes, getEdges } =
     useReactFlow()
-  const { data: snapshot } = useQuery(snapshotQueryOptions())
-  const cfdmServices = useMemo(
-    () => aggregateCfdmServices(snapshot?.vpsDomains ?? []),
-    [snapshot?.vpsDomains],
-  )
+  const { services: cfdmServices } = useContext(TopologyInventory)
   const cfdmServicesRef = useRef(cfdmServices)
   cfdmServicesRef.current = cfdmServices
 
@@ -579,9 +577,17 @@ function normalizeEdges(edges: Edge[]): FlowEdge[] {
 }
 
 export function TopologyEditor(props: TopologyEditorProps) {
+  const { data, isLoading, isError, error, refetch } = useInventorySection('vpsDomains')
+  const services = useMemo(() => aggregateCfdmServices(data?.vpsDomains ?? []), [data?.vpsDomains])
   return (
-    <ReactFlowProvider>
-      <TopologyEditorInner {...props} />
-    </ReactFlowProvider>
+    <QueryState data={data} isLoading={isLoading} isError={isError} error={error} onRetry={() => refetch()}>
+      {({ vps, providers }) => (
+        <TopologyInventory value={{ vps, providers, services }}>
+          <ReactFlowProvider>
+            <TopologyEditorInner {...props} />
+          </ReactFlowProvider>
+        </TopologyInventory>
+      )}
+    </QueryState>
   )
 }
