@@ -1,0 +1,16 @@
+{
+  "now": "2026-12-26T12:00:00",
+  "snapshot": "2026-12-25T00:00:00",
+  "rows": [
+    { "id": "income", "date": "2026-12-26T09:00:00", "amount": 300, "direction": "credit" },
+    { "id": "future", "date": "2026-12-26T13:00:00", "amount": 999, "direction": "credit" },
+    { "id": "debit", "date": "2026-12-26T10:00:00", "amount": 150, "direction": "debit" }
+  ],
+  "cases": [
+    { "name": "пополнение", "servers": 1, "rows": 2, "amount": 360, "days": 12, "expiry": "2027-01-07" },
+    { "name": "последующее списание", "servers": 1, "rows": 3, "amount": 210, "days": 7, "expiry": "2027-01-02" },
+    { "name": "общий остаток", "servers": 2, "rows": 3, "amount": 180, "days": 3, "expiry": "2026-12-29" },
+    { "name": "новый нулевой снимок", "servers": 2, "rows": 3, "amount": 0, "days": 0, "expiry": "2026-12-26" },
+    { "name": "неполная история", "servers": 2, "rows": 3, "amount": null, "days": null, "expiry": null }
+  ]
+}

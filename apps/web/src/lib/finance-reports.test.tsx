@@ -10,6 +10,13 @@ import { formatCurrency, localDateKey } from './format'
 
 const today = new Date(2026, 2, 15)
 
+it('показывает в центре диаграммы точный общий итог, когда группы округлены отдельно', () => {
+  const rows = [{ type:'daily_debit', amount:85.31 }, { type:'monthly_debit', amount:90.01 }]
+  const html = renderToStaticMarkup(<ReportPie rows={rows} total={175.31} baseCurrency="RUB" description="3 месяца" />)
+  expect(html).toContain(formatCurrency(175.31, 'RUB'))
+  expect(html).not.toContain(formatCurrency(175.32, 'RUB'))
+})
+
 it('считает покрытие по выбранным активным VPS и не показывает 100% на пустом списке', () => {
   const data = snapshotFixture()
   const vps = data.vps.slice(0, 3)
@@ -30,6 +37,20 @@ async function fixture() {
   data.balanceLedger = []
   return { data, payment }
 }
+
+it('после смены базы CSV сохраняет 1 USD и пересчитывает в 0,90 EUR в обоих режимах', async () => {
+  const { data, payment } = await fixture()
+  data.settings[0].baseCurrency = 'EUR'
+  Object.assign(data.providers[0], { baseCurrency: 'RUB', usdRate: '90' })
+  Object.assign(payment, { amount: 1, currency: 'USD', fxRate: 0.9, fxBase: 'EUR', fxDate: payment.date, fxSource: 'global' })
+  const rates = { base: 'USD', rates: { RUB: 90, EUR: 0.9 } }
+  for (const mode of ['current', 'historical'] as const) {
+    const report = financeReport(data, transactionAmounts(data, rates, mode), data.vps, false, '3m', today)
+    expect(financeReportRows(report.operations, 'EUR')).toMatchObject([
+      { Сумма: 1, Валюта: 'USD', Курс: 0.9, 'Сумма в EUR': 0.9 },
+    ])
+  }
+})
 
 it('использует сохранённый курс в отчёте и CSV даже при изменении ставки хостера', async () => {
   const { data, payment } = await fixture()

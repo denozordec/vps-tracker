@@ -5,14 +5,19 @@ import { computeInventoryHealth, expiryStats } from '@cfdm/shared/utils/inventor
 import { dashboardTotals, type RatesData } from '@cfdm/shared/utils/billing'
 import { vpsCoverage } from '@cfdm/shared/utils/coverage'
 import { localDateKey, type PaidUntilContext, type PaidUntilVps } from '@cfdm/shared/utils/paid-until'
+import { planningEstimates } from './planning.js'
+import { snapshotCache } from './snapshot-cache.js'
 
-// Два запроса при открытии страницы используют один срез. Статусы и сроки считаем на время запроса.
-let latest: { key: string; snapshot: ReturnType<typeof getDashboardSnapshot> } | undefined
+// Кешируем только входные данные. Сроки и оповещения считаем на время запроса.
+const snapshots = snapshotCache<ReturnType<typeof getDashboardSnapshot>>(16, 20_000)
 
 export function dashboardSnapshot(now: Date, revision: string) {
   const key = revision + localDateKey(now)
-  if (latest?.key !== key) latest = { key, snapshot: getDashboardSnapshot(now) }
-  return latest.snapshot
+  const hit = snapshots.get(key)
+  if (hit) return hit
+  const snapshot = getDashboardSnapshot(now)
+  snapshots.set(key, snapshot, Object.values(snapshot).reduce((sum, rows) => sum + rows.length, 0))
+  return snapshot
 }
 
 export function computeMinRunwayDays(
@@ -25,10 +30,9 @@ export function computeMinRunwayDays(
 
 export function computeDashboardStats(
   snap = getDashboardSnapshot(), rates: RatesData | null = null, totals = dashboardTotals(snap, rates),
-  now = new Date(),
+  now = new Date(), expiry = expiryStats({ ...snap, rates, now, estimates: planningEstimates(snap, rates, now) }),
 ): DashboardStats {
   const input = { ...snap, rates, now }
-  const expiry = expiryStats(input)
   const issues = computeInventoryHealth(input, expiry)
   const monitored = snap.vps.filter((v) => v.status === 'active' && v.monitoringEnabled)
   let lastGlobalSyncAt: string | null = null

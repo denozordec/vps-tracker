@@ -1,8 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { ActivityIcon, HistoryIcon, UserRoundIcon, UsersIcon } from 'lucide-react'
 
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { useInventorySection } from '@/queries/snapshot'
 import { CrudListPage } from '@/components/crud-list-page'
 import { SectionHeading } from '@/components/section-heading'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
@@ -17,15 +16,13 @@ import type { SyncLogRow } from '@/types/entities'
 import '@/styles/operations.css'
 
 export const Route = createFileRoute('/_auth/sync-journal')({
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: SyncJournalPage,
 })
 
 const syncLabels = { ok: 'Успешно', error: 'Ошибка', running: 'Выполняется' }
 
 function SyncJournalPage() {
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, isLoading, isError, error, refetch } = useInventorySection('syncLog')
 
   const runs = snapshot?.syncLog ?? []
   const accounts = new Map(snapshot?.providerAccounts.map(a => [a.id, a]))

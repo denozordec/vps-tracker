@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, useMemo, useEffect } from 'react'
 import { PlusIcon, GlobeIcon, UserRoundIcon, FolderKanbanIcon, CpuIcon, CircleDotIcon, CreditCardIcon, MapPinIcon, CalendarIcon, ActivityIcon, Share2Icon } from 'lucide-react'
 import { toast } from 'sonner'
+import { useEstimates } from '@/queries/planning'
 import { inventoryQueryOptions, inventoryDomainsQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { vpsCoverage } from '@cfdm/shared/utils/coverage'
 import { api, ApiError } from '@/lib/api-client'
@@ -45,6 +46,7 @@ import type { Vps, VpsDomain } from '@/types/entities'
 import { providerByIdMap, accountSelectLabel } from '@/lib/billmanager'
 import { COUNTRIES, COUNTRY_BY_NAME_RU, buildCityOptions } from '@cfdm/shared/geo'
 import { paidUntilDates } from '@/lib/paid-until'
+import { hasTariffRate } from '@cfdm/shared/utils/billing'
 import { parseCustomFieldDefs, buildCustomFieldColumns, buildCustomFieldColumnVisibility } from '@/lib/custom-fields'
 
 import { z } from 'zod'
@@ -73,7 +75,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { health, edit, project: projectSearch, provider } = Route.useSearch()
-  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
+  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [defaultValues, setDefaultValues] = useState<VpsFormValues>(EMPTY_FORM)
@@ -223,12 +225,13 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     })
   }, [snapshot?.serverProjects, projectNameOptions])
 
-  const week = useMemo(() => expiry && snapshot ? expiryWeek(snapshot, ratesData, new Date(dataUpdatedAt)) : null,
-    [snapshot, ratesData, expiry, dataUpdatedAt])
+  const { today, estimates, balances } = useEstimates()
+  const week = useMemo(() => expiry && snapshot ? expiryWeek(snapshot, ratesData, today, estimates, balances.dataUpdatedAt || undefined) : null,
+    [snapshot, ratesData, expiry, today, estimates, balances.dataUpdatedAt])
   const expiringVps = useMemo(() => week?.rows.map(row => row.vps), [week])
   const dates = useMemo(() => week ? new Map(week.rows.map(row => [row.vps.id, row.date])) :
-    snapshot && paidUntilDates({ ...snapshot, rates: ratesData, now: new Date(dataUpdatedAt) }),
-    [week, snapshot, ratesData, dataUpdatedAt])
+    snapshot && paidUntilDates({ ...snapshot, rates: ratesData, now: today, estimates }),
+    [week, snapshot, ratesData, today, estimates])
   const statusCandidates = useMemo(() => {
     if (expiringVps) return applyVpsFilters(expiringVps, filters, dates)
     const now = new Date()
@@ -238,11 +241,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     if (health === 'no-rate') {
       rows = rows.filter((v) => {
         if (v.status !== 'active') return false
-        const dr = Number(v.dailyRate || 0)
-        const mr = Number(v.monthlyRate || 0)
-        const noMoney = (!Number.isFinite(dr) || dr <= 0) && (!Number.isFinite(mr) || mr <= 0)
-        const noCur = !(v.currency || '').trim()
-        return noMoney || noCur
+        return !hasTariffRate(v) || !v.currency?.trim()
       })
     } else if (health === 'missing-fx' || health === 'missing-currency') {
       const { missing } = vpsCoverage(snapshot, ratesData)

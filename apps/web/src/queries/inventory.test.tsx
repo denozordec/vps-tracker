@@ -7,6 +7,7 @@ import { setStoredSpaceId } from '@/lib/space'
 import { snapshotFixture } from '@/test/snapshot'
 import { inventoryQueryOptions } from './snapshot'
 import { financeOptions } from './finance'
+import { topologyDetailQueryOptions, topologyListQueryOptions } from './topology'
 
 beforeEach(() => {
   // Base UI ScrollArea проверяет анимации, которых нет в happy-dom.
@@ -98,6 +99,20 @@ it.each(['/dashboard', '/vps'])('opens %s and navigates without a full snapshot 
   }
 }, 30_000)
 
+it('использует один список схем при инициализации пространства и сохраняет исходное пространство при повторе', async () => {
+  const options = topologyListQueryOptions(null)
+  expect(options.queryKey).toEqual(topologyListQueryOptions('space-main').queryKey)
+  const headers: (string | null)[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    headers.push(new Headers(init.headers).get('X-Space-Id'))
+    return Response.json({})
+  })
+  setStoredSpaceId('other')
+  await topologyListQueryOptions('a').queryFn()
+  await topologyDetailQueryOptions('d', 'a').queryFn()
+  expect(headers).toEqual(['a', 'a'])
+})
+
 it('keeps queries scoped on space switches and recovers when the server no longer has the base', async () => {
   const client = new QueryClient()
   const requests: string[] = []
@@ -117,3 +132,56 @@ it('keeps queries scoped on space switches and recovers when the server no longe
   expect(requests).toEqual(['a/api/inventory', 'b/api/inventory', 'a/api/inventory?since=a', 'a/api/inventory'])
   client.clear()
 })
+
+it('открывает ресурсы и аудит без истории, скрывает общий VPS при отзыве доступа', async () => {
+  const full = snapshotFixture()
+  const vps = { ...full.vps[0], access: 'shared', grantPermission: 'read', providerAccountId: '' }
+  const requests: string[] = []
+  let revoked = false
+  let denied = false
+  vi.stubGlobal('fetch', async (url: string) => {
+    const path = url.split('?')[0]
+    requests.push(path)
+    if (path === '/api/inventory') {
+      if (denied) return Response.json({ error: 'Доступ отозван' }, { status: 403 })
+      if (revoked) return Response.json({ base: 'v1', revision: 'v2', vps: [], order: [] })
+      return Response.json({ ...full, revision: 'v1', vps: [vps], payments: [], balanceLedger: [], syncLog: [], activeTariffs: [] })
+    }
+    if (path === '/api/spaces') return Response.json([{ id: 'space-main', name: 'Main', kind: 'main' }])
+    if (path === '/api/audit') return Response.json([
+      { id: 'change', entity: 'vps', entityId: vps.id, action: 'update', createdAt: '2026-03-15', actorUserId: 'auditor' },
+    ])
+    if (path.endsWith('/app-switcher')) return Response.json({ apps: [] })
+    return Response.json({})
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const router = createRouter({ context: { queryClient: client } })
+  router.update({ context: { queryClient: client }, history: createMemoryHistory({ initialEntries: ['/resources'] }) })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const ready = (text: string) => vi.waitFor(() => expect(host.textContent).toContain(text), { timeout: 10_000 })
+  const refresh = () => client.refetchQueries({ queryKey: inventoryQueryOptions().queryKey, exact: true })
+  try {
+    await router.load()
+    root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    await ready(vps.dns!)
+    await router.navigate({ to: '/audit' })
+    await ready('auditor')
+    expect(host.textContent).toContain(vps.dns)
+    expect(requests.filter(path => path === '/api/inventory')).toHaveLength(1)
+    revoked = true
+    await refresh()
+    await vi.waitFor(() => expect(host.textContent).not.toContain(vps.dns))
+    denied = true
+    await refresh()
+    await ready('Доступ отозван')
+    expect(host.textContent).not.toContain('auditor')
+    expect(requests).not.toContain('/api/data')
+    expect(requests.filter(path => path.startsWith('/api/inventory/'))).toEqual([])
+  } finally {
+    root.unmount()
+    host.remove()
+    client.clear()
+  }
+}, 30_000)

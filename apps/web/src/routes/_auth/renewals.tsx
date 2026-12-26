@@ -33,14 +33,14 @@ import { buildRenewalSchedule, renewalCsvRows, renewalTones, type RenewalFilters
 import { environmentLabel, formatCurrency, localDateKey, vpsTariffMonthlyBurn } from '@/lib/format'
 import { NO_PROJECT_KEY } from '@/lib/project-analytics'
 import { fundingForSchedule } from '@/lib/renewal-funding'
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions } from '@/queries/snapshot'
 import { usePlanning } from '@/queries/planning'
 import '@/styles/vps-inventory.css'
 import '@/styles/renewals.css'
 
 export const Route = createFileRoute('/_auth/renewals')({
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
+    queryClient.ensureQueryData(inventoryQueryOptions()),
   component: RenewalsPage,
 })
 
@@ -49,16 +49,17 @@ function RenewalsPage() {
   const [horizon, setHorizon] = useState('30')
   const [filters, setFilters] = useState<RenewalFilters>({})
   const [showCalendar, setShowCalendar] = useState(false)
-  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
   const settings = snapshot?.settings[0]
-  const planning = usePlanning(snapshot, dataUpdatedAt, view === 'budget')
-  const { rates, estimates, today, history } = planning
+  const planning = usePlanning(settings?.ratesUrl, view === 'budget')
+  const { rates, estimates, today, balances, loadingRates } = planning
   const currency = settings?.baseCurrency || 'RUB'
   const fullPlan = useMemo(
     () => view === 'schedule' && snapshot ? buildRenewalSchedule(snapshot, rates, today, Number(horizon), {}, estimates) : undefined,
     [snapshot, rates, today, horizon, estimates, view],
   )
-  const funding = useMemo(() => snapshot && fullPlan && fundingForSchedule(snapshot, fullPlan), [snapshot, fullPlan])
+  const funding = useMemo(() => snapshot && fullPlan && fundingForSchedule(snapshot, fullPlan, balances.dataUpdatedAt || undefined),
+    [snapshot, fullPlan, balances.dataUpdatedAt])
   const filtered = Object.values(filters).some(Boolean)
   const schedule = useMemo(
     () => filtered && snapshot && fullPlan
@@ -93,9 +94,9 @@ function RenewalsPage() {
     return (
       <PageShell className="renewals-page">
         {tabs}
-        <QueryState data={snapshot} isLoading={isLoading || history.isLoading || !!plans?.isLoading}
-          isError={isError || history.isError || !!plans?.isError} error={error || history.error || plans?.error}
-          onRetry={() => { void refetch(); void history.refetch(); void plans?.refetch() }}>
+        <QueryState data={snapshot} isLoading={isLoading || balances.isLoading || loadingRates || !!plans?.isLoading}
+          isError={isError || balances.isError || !!plans?.isError} error={error || balances.error || plans?.error}
+          onRetry={() => { void refetch(); void balances.refetch(); void plans?.refetch() }}>
           {data => <PlanningReports data={data} planning={planning} budget={view === 'budget'}
             initialFilters={{ accountId: filters.accountId, providerId: filters.providerId, projectId: filters.projectId }} />}
         </QueryState>
@@ -213,13 +214,13 @@ function RenewalsPage() {
           </Button>
         </>}
       />
-      {history.isError && <p role="alert" className="text-sm">
-        История тарифов недоступна. Сроки рассчитаны по снимку баланса.{' '}
-        <Button type="button" size="sm" variant="outline" onClick={() => history.refetch()}>Повторить</Button>
+      {balances.isError && <p role="alert" className="text-sm">
+        Расчёт остатков недоступен. Сроки рассчитаны по снимку баланса.{' '}
+        <Button type="button" size="sm" variant="outline" onClick={() => balances.refetch()}>Повторить</Button>
       </p>}
       <QueryState
         data={schedule}
-        isLoading={isLoading}
+        isLoading={isLoading || balances.isLoading || loadingRates}
         isError={isError}
         error={error}
         onRetry={() => refetch()}

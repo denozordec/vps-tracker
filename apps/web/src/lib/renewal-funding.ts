@@ -1,4 +1,4 @@
-import { roundMoney } from '@cfdm/shared/utils/billing'
+import { isFreeTariff, roundMoney } from '@cfdm/shared/utils/billing'
 import { accountBalanceApi } from './account'
 import type { RenewalSchedule } from './finance-renewals'
 import { toIsoCurrency } from './format'
@@ -20,19 +20,19 @@ export type Funding = {
   updated?: string | null
 }
 
-export function fundingForSchedule(data: DataSnapshot, schedule: RenewalSchedule) {
-  const { today } = schedule
+export function fundingForSchedule(data: DataSnapshot, schedule: RenewalSchedule, checkedAt = +schedule.today) {
   const balances = new Map(data.providerAccounts.map(a => [a.id, a]))
-  const daily = new Set(data.vps.filter(v => v.status === 'active' && v.tariffType === 'daily').map(v => v.providerAccountId))
+  const daily = new Set(data.vps.filter(v => v.status === 'active' && v.tariffType === 'daily' && !isFreeTariff(v)).map(v => v.providerAccountId))
   const accounts = new Map<string, Funding>()
   // Остаток общий для аккаунта. Поиск и выбор даты не должны освобождать деньги других VPS.
   for (const { vps, currency, date, provider } of schedule.rows) {
+    if (isFreeTariff(vps)) continue
     const id = vps.providerAccountId
     const a = balances.get(id)
     let group = accounts.get(id)
     if (!group) {
       const updated = a?.balanceUpdatedAt
-      const age = updated ? today.getTime() - Date.parse(updated) : NaN
+      const age = updated ? checkedAt - Date.parse(updated) : NaN
       const balance = a ? accountBalanceApi(a) : null
       group = {
         id, name: a?.name || id || 'Без аккаунта', provider, firstShortfall: null, firstGap: null,

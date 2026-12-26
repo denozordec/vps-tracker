@@ -1,5 +1,4 @@
-import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useContext, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Button } from '@cfdm/ui/components/button'
 import { Input } from '@cfdm/ui/components/input'
@@ -16,10 +15,9 @@ import { Badge } from '@/components/reui/badge'
 import { CountedLineTabs } from '@/components/counted-line-tabs'
 import { EmptyState } from '@/components/empty-state'
 import { FormSheet } from '@/components/form-sheet'
-import { snapshotQueryOptions } from '@/queries/snapshot'
-import { aggregateCfdmServices, type CfdmTopologyService } from './cfdm-services'
+import { TopologyInventory } from './inventory'
+import type { CfdmTopologyService } from './cfdm-services'
 import { lbModeBadgeVariant, lbModeLabel, vpsSpecsLine } from './types'
-import type { Vps } from '@/types/entities'
 
 interface AddVpsSheetProps {
   open: boolean
@@ -38,16 +36,15 @@ export function AddVpsSheet({
   onAdd,
   onAddServices,
 }: AddVpsSheetProps) {
-  const { data: snapshot } = useQuery(snapshotQueryOptions())
+  const { vps, services } = useContext(TopologyInventory)
   const [tab, setTab] = useState('vps')
   const [q, setQ] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selectedServices, setSelectedServices] = useState<Set<number>>(new Set())
 
   const list = useMemo(() => {
-    const all = (snapshot?.vps ?? []) as Vps[]
     const term = q.trim().toLowerCase()
-    return all
+    return vps
       .filter((v) => v.status !== 'archived')
       .filter((v) => {
         if (!term) return true
@@ -56,12 +53,7 @@ export function AddVpsSheet({
           .some((s) => String(s).toLowerCase().includes(term))
       })
       .slice(0, 80)
-  }, [snapshot?.vps, q])
-
-  const services = useMemo(
-    () => aggregateCfdmServices(snapshot?.vpsDomains ?? []),
-    [snapshot?.vpsDomains],
-  )
+  }, [vps, q])
 
   const filteredServices = useMemo(() => {
     const term = q.trim().toLowerCase()

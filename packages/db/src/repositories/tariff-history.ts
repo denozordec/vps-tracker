@@ -1,4 +1,4 @@
-import { and, eq, gt } from 'drizzle-orm'
+import { and, desc, eq, gt, lte } from 'drizzle-orm'
 import type { TariffChangeInput } from '@cfdm/shared/contracts/tariff-history'
 import { getDb, schema } from '../index.js'
 import { withFinanceSource } from '../finance-history.js'
@@ -27,8 +27,11 @@ export function correctTariff(vpsId: string, input: TariffChangeInput) {
         ...tariff, dailyRate: tariff.dailyRate ?? '', monthlyRate: tariff.monthlyRate ?? '',
       }))
     }
-    return tx.insert(h).values({ spaceId, vpsId, effectiveFrom, ...tariff, source: 'manual' })
-      .onConflictDoUpdate({ target: [h.spaceId, h.vpsId, h.effectiveFrom], set: { ...tariff, source: 'manual' } })
+    const billingState = input.billingState ?? tx.select({ state: h.billingState }).from(h)
+      .where(and(eq(h.spaceId, spaceId), eq(h.vpsId, vpsId), lte(h.effectiveFrom, effectiveFrom)))
+      .orderBy(desc(h.effectiveFrom)).get()?.state ?? 'unknown'
+    return tx.insert(h).values({ spaceId, vpsId, effectiveFrom, ...tariff, billingState, source: 'manual' })
+      .onConflictDoUpdate({ target: [h.spaceId, h.vpsId, h.effectiveFrom], set: { ...tariff, billingState, source: 'manual' } })
       .returning().get()
   }, { behavior: 'immediate' })
 }

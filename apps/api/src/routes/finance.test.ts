@@ -18,7 +18,7 @@ describe('Finance summaries', () => {
     app = await buildApp()
     getSqlite().exec(`
       UPDATE settings SET baseCurrency='RUB',ratesUrl='';
-      INSERT INTO providers(id,name,usdRate) VALUES ('p','P','90');
+      INSERT INTO providers(id,name,baseCurrency,usdRate) VALUES ('p','P','RUB','90');
       INSERT INTO provider_accounts(id,providerId,name,currency) VALUES ('a','p','A','RUB');
       INSERT INTO server_projects(id,name) VALUES ('s','Site');
       INSERT INTO vps(id,providerAccountId,providerId,projectId,ip) VALUES ('v','a','p','s','192.0.2.1');

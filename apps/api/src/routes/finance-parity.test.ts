@@ -21,6 +21,7 @@ describe('Финансовые показатели на общих пример
     resetTestDb()
     resetSchedulerState()
     seedTestProvider()
+    getSqlite().exec("UPDATE providers SET baseCurrency='RUB'")
     seedTestProviderAccount()
     settingsRepository.upsertForSpace(MAIN_SPACE_ID, { baseCurrency: 'RUB', ratesUrl: '', notifyPaymentExpiryEnabled: true })
     getSqlite().prepare(`INSERT INTO vps (id,providerId,providerAccountId,status,currency,tariffType,dailyRate)

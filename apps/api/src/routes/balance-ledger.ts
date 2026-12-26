@@ -3,6 +3,7 @@ import { balanceLedgerRepository } from '@cfdm/db/repositories/balance-ledger'
 import { balanceLedgerPatchSchema, balanceLedgerSchema } from '@cfdm/shared/contracts/balance-ledger'
 import { periodError, validServicePeriod } from '@cfdm/shared/contracts/service-period'
 import { journalHandler, journalReferencesValid } from '../services/finance-journal.js'
+import { completePostingRate } from '../services/rates.js'
 
 export const balanceLedgerRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/balance-ledger', async () => balanceLedgerRepository.list())
@@ -22,7 +23,8 @@ export const balanceLedgerRoutes: FastifyPluginAsync = async (app) => {
     if (!direction && !inferred) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Укажите направление движения' } })
     }
-    return reply.code(201).send(balanceLedgerRepository.create({ ...parsed.data, direction: direction ?? inferred }))
+    const row = balanceLedgerRepository.create({ ...parsed.data, direction: direction ?? inferred })
+    return reply.code(201).send(await completePostingRate(row, balanceLedgerRepository.get))
   })
 
   app.put<{ Params: { id: string } }>('/api/balance-ledger/:id', async (req, reply) => {

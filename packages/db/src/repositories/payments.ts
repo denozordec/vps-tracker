@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, max } from 'drizzle-orm'
 import { getDb, getSqlite, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
 import { generateId } from './utils.js'
@@ -40,6 +40,13 @@ export const paymentsRepository = {
       }
       return count
     })()
+  },
+  latestDatesByVps() {
+    const { payments } = schema
+    return getDb().select({ vpsId: payments.vpsId, date: max(payments.date) })
+      .from(payments)
+      .where(and(eq(payments.spaceId, getCurrentSpaceId()), isNotNull(payments.vpsId)))
+      .groupBy(payments.vpsId).all()
   },
   list(): Row[] {
     const spaceId = getCurrentSpaceId()

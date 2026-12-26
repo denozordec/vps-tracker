@@ -1,5 +1,5 @@
+import { useContext } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { Button } from '@cfdm/ui/components/button'
 import {
   Sheet,
@@ -10,10 +10,9 @@ import {
 } from '@cfdm/ui/components/sheet'
 import { DetailPanel } from '@/components/reui-kit/detail-panel'
 import { StatusBadge } from '@/components/status-badge'
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { TopologyInventory } from './inventory'
 import { vpsStatusLabel, tariffTypeLabel } from '@/lib/format'
 import { vpsSpecsLine } from './types'
-import type { Vps } from '@/types/entities'
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -31,9 +30,9 @@ interface VpsDetailSheetProps {
 }
 
 export function VpsDetailSheet({ vpsId, open, onOpenChange }: VpsDetailSheetProps) {
-  const { data: snapshot } = useQuery(snapshotQueryOptions())
-  const vps = (snapshot?.vps ?? []).find((v) => v.id === vpsId) as Vps | undefined
-  const provider = snapshot?.providers?.find((p) => p.id === vps?.providerId)
+  const snapshot = useContext(TopologyInventory)
+  const vps = snapshot.vps.find(v => v.id === vpsId)
+  const provider = snapshot.providers.find((p) => p.id === vps?.providerId)
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

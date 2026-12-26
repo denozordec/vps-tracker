@@ -1,10 +1,10 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { snapshotQueryOptions } from '@/queries/snapshot'
+import { useInventorySection } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { Alert, AlertDescription, AlertTitle } from '@/components/reui/alert'
 import { SectionHeading } from '@/components/section-heading'
@@ -51,8 +51,6 @@ const tariffSearch = z.object({
 
 export const Route = createFileRoute('/_auth/tariffs')({
   validateSearch: search => tariffSearch.parse(search),
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: TariffsPage,
 })
 
@@ -69,7 +67,7 @@ function TariffsPage() {
   const { view, vpsId } = Route.useSearch()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, isLoading, isError, error, refetch } = useInventorySection('activeTariffs')
   const accounts = useMemo(() => new Map(snapshot?.providerAccounts.map((a) => [a.id, a])), [snapshot?.providerAccounts])
   const [filters, setFilters] = useState<TariffFiltersState>(buildDefaultTariffFilters())
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>(() => ({

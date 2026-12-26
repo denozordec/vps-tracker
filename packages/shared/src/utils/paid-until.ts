@@ -1,6 +1,7 @@
 import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
-import { convertWithProviderRate, vpsTariffComparableDailyRate, type Provider, type RatesData } from './billing.js'
+import { convertWithProviderRate, isFreeTariff, vpsTariffComparableDailyRate, type Provider, type RatesData } from './billing.js'
 import { toIsoCurrency } from './currency.js'
+import type { EstimatedBalance } from './estimated-balance.js'
 
 export interface PaidUntilVps {
   id: string
@@ -48,7 +49,7 @@ export interface PaidUntilContext {
   rates?: RatesData | null
   payments?: PaidUntilPayment[]
   balanceLedger: PaidUntilLedgerRow[]
-  estimates?: ReadonlyMap<string, { amount: number | null; currency: string | null }>
+  estimates?: ReadonlyMap<string, EstimatedBalance>
   now?: Date
 }
 
@@ -80,30 +81,38 @@ function accountCurrency(a: PaidUntilAccount): string | undefined {
   return cur ? toIsoCurrency(cur) : undefined
 }
 
-export function ledgerBalances(accounts: PaidUntilAccount[], rows: PaidUntilLedgerRow[], now = new Date()) {
+export function ledgerEstimates(accounts: PaidUntilAccount[], rows: PaidUntilLedgerRow[], now = new Date()) {
   const currencies = new Map(accounts.map((a) => [a.id, accountCurrency(a)]))
-  const inferred = new Map<string, string>()
-  const balances = new Map<string, number>()
+  const balances = new Map<string, EstimatedBalance>()
   for (const row of rows) {
     const id = row.providerAccountId
     if (!id || !currencies.has(id) || (row.direction !== 'credit' && row.direction !== 'debit')) continue
-    if (row.date != null) {
-      const date = calendarDate(row.date)
-      if (!date || date > now) continue
-    }
-    const cur = row.currency?.trim() ? toIsoCurrency(row.currency) : undefined
-    if (cur && currencies.get(id) && currencies.get(id) !== cur) continue
-    if (cur && !currencies.get(id)) {
-      if (inferred.has(id) && inferred.get(id) !== cur) {
-        currencies.delete(id)
-        balances.delete(id)
-        continue
-      }
-      inferred.set(id, cur)
-    }
+    const date = row.date == null ? now : calendarDate(row.date)
+    if (!date || date > now || (row.date && row.date.length > 10 && Date.parse(row.date) > +now)) continue
     const amount = Number(row.amount)
-    if (!Number.isFinite(amount)) continue
-    balances.set(id, (balances.get(id) ?? 0) + (row.direction === 'credit' ? amount : -amount))
+    if (row.amount == null || !Number.isFinite(amount)) continue
+    const account = currencies.get(id)
+    const currency = row.currency?.trim() ? toIsoCurrency(row.currency) : account
+    if (account && currency !== account) continue
+    const balance = balances.get(id)
+    if (!currency || currency === 'XXX' || (balance && currency !== balance.currency)) {
+      currencies.delete(id)
+      balances.set(id, { amount: null, currency: null, reason: 'Не определена валюта журнала' })
+      continue
+    }
+    const asOf = localDateKey(date)
+    balances.set(id, {
+      amount: (balance?.amount ?? 0) + (row.direction === 'credit' ? amount : -amount),
+      currency, source: 'ledger', asOf: balance?.asOf && balance.asOf > asOf ? balance.asOf : asOf,
+    })
+  }
+  return balances
+}
+
+export function ledgerBalances(accounts: PaidUntilAccount[], rows: PaidUntilLedgerRow[], now = new Date()) {
+  const balances = new Map<string, number>()
+  for (const [id, { amount }] of ledgerEstimates(accounts, rows, now)) {
+    if (amount != null) balances.set(id, amount)
   }
   return balances
 }
@@ -121,11 +130,13 @@ export function paidUntilForecast(ctx: PaidUntilContext) {
   const settings = ctx.settings?.[0] ?? null
   const dates = new Map<string, Date>()
   let needsRates = false
+  let ledger: Map<string, EstimatedBalance> | undefined
   const groups = new Map<string, { ids: string[]; rate: number; currency?: string }>()
   for (const item of vps) {
     if (item.status !== 'active') continue
     const date = calendarDate(item.paidUntil)
     if (date) dates.set(item.id, date)
+    if (isFreeTariff(item)) continue
     const account = accounts.get(item.providerAccountId ?? '')
     if (!account) continue
     const daily = item.tariffType === 'daily' ||
@@ -133,9 +144,11 @@ export function paidUntilForecast(ctx: PaidUntilContext) {
     if (!daily) continue
     const provider = providers.get(account.providerId ?? '')
     const api = accountBalanceApi(account)
+    const estimate = ctx.estimates?.get(account.id)
+    if (!estimate && api == null) ledger ??= ledgerEstimates(providerAccounts, ctx.balanceLedger, now)
     const group = groups.get(account.id) ?? {
       ids: [], rate: 0,
-      currency: api == null ? accountCurrency(account)
+      currency: api == null ? estimate?.currency ?? ledger?.get(account.id)?.currency ?? accountCurrency(account)
         : toIsoCurrency(accountBalanceCurrency(account, provider, settings?.baseCurrency || 'RUB')),
     }
     const tariff = item.currency?.trim() || account.currency?.trim()
@@ -143,7 +156,7 @@ export function paidUntilForecast(ctx: PaidUntilContext) {
     group.currency ??= currency
     let rate = vpsTariffComparableDailyRate(item)
     // Нулевой остаток не покрывает ни дня при любой положительной ставке.
-    const zero = api === 0 && !ctx.estimates?.get(account.id)?.amount
+    const zero = (estimate?.amount ?? api) === 0
     if (!zero && currency && group.currency && currency !== group.currency) {
       // Приводим ставку к валюте остатка через общую базу. Журнал ведётся в валюте счёта.
       const dailyBase = convertWithProviderRate(rate, currency, provider, settings, ctx.rates ?? null)
@@ -157,21 +170,17 @@ export function paidUntilForecast(ctx: PaidUntilContext) {
     groups.set(account.id, group)
   }
 
-  let ledger: Map<string, number> | undefined
   for (const [id, group] of groups) {
     if (!(group.rate > 0)) continue
     const account = accounts.get(id)!
     const api = accountBalanceApi(account)
-    if (api == null) {
-      ledger ??= ledgerBalances(providerAccounts.map((a) => ({
-        ...a, currency: groups.get(a.id)?.currency ?? a.currency,
-      })), ctx.balanceLedger, now)
-    }
-    const estimate = api != null ? ctx.estimates?.get(id) : undefined
-    const estimated = estimate?.currency === group.currency ? estimate?.amount : null
-    const balance = estimated ?? api ?? ledger?.get(id)
+    const estimate = ctx.estimates?.get(id) ?? (api == null ? ledger?.get(id) : undefined)
+    if (estimate?.reason === 'Нет курса') needsRates = true
+    // У старых снимков без времени сохраняем прямую оценку. Ошибки расчёта не скрываем старым остатком.
+    const balance = !estimate || (api != null && !account.balanceUpdatedAt) ? api
+      : estimate.currency === group.currency ? estimate.amount : null
     if (balance == null) continue
-    const asOf = estimated == null && api != null ? calendarDate(account.balanceUpdatedAt) ?? now : now
+    const asOf = !estimate && api != null ? calendarDate(account.balanceUpdatedAt) ?? now : now
     const date = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate() + coveredDays(balance, group.rate))
     if (Number.isFinite(date.getTime())) {
       for (const vpsId of group.ids) dates.set(vpsId, date)

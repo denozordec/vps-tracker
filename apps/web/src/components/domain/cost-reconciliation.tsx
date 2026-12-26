@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { DownloadIcon } from 'lucide-react'
 import { Button } from '@cfdm/ui/components/button'
@@ -9,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from '@cfdm/ui/components/toggle-group'
 import { tariffChangeSchema, type TariffChangeInput } from '@cfdm/shared/contracts/tariff-history'
 import type { FxMode } from '@cfdm/shared/utils/finance'
 import { calendarDate } from '@cfdm/shared/utils/paid-until'
-import { shiftDay, sumKnown, type TariffChange } from '@cfdm/shared/utils/planning'
+import { shiftDay, sumKnown } from '@cfdm/shared/utils/planning'
 import { reconcileCosts } from '@cfdm/shared/utils/reconciliation'
 import { dataGridCellStack } from '@/components/data-grid-cells'
 import type { DataGridColumn } from '@/components/data-grid-types'
@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/page-header'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import { SectionHeading } from '@/components/section-heading'
 import { SelectField } from '@/components/select-field'
+import { reconciliationQueryOptions } from '@/queries/planning'
 import { fetchApi } from '@/lib/api-client'
 import { downloadFinanceCsv } from '@/lib/finance-csv'
 import type { PlanningSelection } from '@/lib/finance-planning'
@@ -27,6 +28,7 @@ import type { DataSnapshot, RatesData, Vps } from '@/types/entities'
 
 type Report = ReturnType<typeof reconcileCosts>
 type Row = Report['rows'][number]
+const billingLabels = { paid: 'По тарифу', free: 'Без начислений', unknown: 'Условия неизвестны' }
 
 function Charges({ items, currency }: { items: Report['unassigned']; currency: string }) {
   return <ul className="grid gap-1">
@@ -44,10 +46,9 @@ function Charges({ items, currency }: { items: Report['unassigned']; currency: s
   </ul>
 }
 
-export function CostReconciliation({ data, rates, history, today, selected, accounts, controls, currency }: {
+export function CostReconciliation({ data, rates, today, selected, accounts, controls, currency }: {
   data: DataSnapshot
   rates: RatesData | null
-  history: TariffChange[]
   today: Date
   selected: PlanningSelection
   accounts: Map<string, string>
@@ -59,11 +60,14 @@ export function CostReconciliation({ data, rates, history, today, selected, acco
   const [mode, setMode] = useState<FxMode>('current')
   const [active, setActive] = useState<string>()
   const [edit, setEdit] = useState<Vps>()
+  const inputs = useQuery(reconciliationQueryOptions(from, until))
   const report = useMemo(() => {
     const start = calendarDate(from)
     const end = calendarDate(until)
-    return start && end && start <= end && end <= today ? reconcileCosts(data, rates, history, start, end, today, mode) : null
-  }, [data, rates, history, from, until, today, mode])
+    if (!start || !end || start > end || end > today || !inputs.data || inputs.isError) return null
+    const { history, payments, balanceLedger } = inputs.data
+    return reconcileCosts({ ...data, payments, balanceLedger }, rates, history, start, end, today, mode)
+  }, [data, rates, inputs.data, inputs.isError, from, until, today, mode])
   const rows = report?.rows.filter(row => selected.has(row.id)) ?? []
   const detail = rows.find(row => row.id === active)
   const server = detail && data.vps.find(vps => vps.id === detail.id)
@@ -113,7 +117,10 @@ export function CostReconciliation({ data, rates, history, today, selected, acco
       </ToggleGroup>
       {controls}
     </div>
-    {!report ? <p role="alert">Укажите период в порядке возрастания по сегодняшний день включительно.</p> : <>
+    {inputs.isLoading ? <p role="status">Загружаем данные сверки…</p>
+      : inputs.isError ? <p role="alert">Не удалось загрузить данные сверки.{' '}
+        <Button type="button" size="sm" variant="outline" onClick={() => inputs.refetch()}>Повторить</Button>
+      </p> : !report ? <p role="alert">Укажите период в порядке возрастания по сегодняшний день включительно.</p> : <>
       <ResourcePage columns={columnDefFromDataGrid(columns)} data={rows} getRowId={row => row.id}
         enableRowSelection={false} emptyTitle="Нет VPS по выбранным условиям" />
       {detail && server && <section className="grid gap-2 text-sm" aria-label="Ставки и строки">
@@ -125,7 +132,7 @@ export function CostReconciliation({ data, rates, history, today, selected, acco
         {detail.intervals.map(({ change, start, end, amount }) => <p key={change.effectiveFrom}>
           {localDateKey(start)} – {localDateKey(shiftDay(end, -1))} · {tariffTypeLabel(change.tariffType || '')} · {
             change.tariffType === 'daily' ? change.dailyRate : change.monthlyRate
-          } {change.currency} · {display(amount)} · {change.source}
+          } {change.currency} · {billingLabels[change.billingState ?? 'unknown']} · {display(amount)} · {change.source}
         </p>)}
         <Charges items={detail.operations} currency={currency} />
       </section>}
@@ -136,7 +143,7 @@ export function CostReconciliation({ data, rates, history, today, selected, acco
       <p className="text-xs text-muted-foreground">
         Границы включены. Тарифы пересчитаны по текущему курсу. Предоплату распределяем по дням услуги.
         Без периода показываем сумму на дату платежа и пропускаем сравнение предоплаты. Разница может включать дополнительные услуги.
-        Дни простоя не исключаются без истории статусов.
+        При паузе уточните условия начисления в разделе «Ставки и строки». Без них отклонение не рассчитывается.
       </p>
     </>}
     {edit && <TariffCorrection server={edit} from={from} onClose={() => setEdit(undefined)} />}
@@ -146,7 +153,8 @@ export function CostReconciliation({ data, rates, history, today, selected, acco
 function TariffCorrection({ server, from, onClose }: { server: Vps; from: string; onClose: () => void }) {
   const client = useQueryClient()
   const [defaults] = useState({ effectiveFrom: from, tariffType: server.tariffType, currency: server.currency,
-    dailyRate: server.dailyRate, monthlyRate: server.monthlyRate })
+    dailyRate: server.tariffType === 'daily' ? server.dailyRate : null,
+    monthlyRate: server.tariffType === 'monthly' ? server.monthlyRate : null })
   const save = useMutation({
     mutationFn: (values: TariffChangeInput) => fetchApi('/api/tariff-history/' + encodeURIComponent(server.id), {
       method: 'PUT', body: JSON.stringify({ ...values, [values.tariffType === 'daily' ? 'monthlyRate' : 'dailyRate']: null }),
@@ -171,8 +179,15 @@ function TariffCorrection({ server, from, onClose }: { server: Vps; from: string
           <SelectField triggerId="tariff-type" options={[{ value: 'daily', label: 'Суточный' }, { value: 'monthly', label: 'Месячный' }]}
             value={type} onValueChange={value => setValue('tariffType', value === 'daily' ? 'daily' : 'monthly')} />
         </FormField>
+        <FormField label="Начисления за период" htmlFor="tariff-billing" error={errors.billingState?.message}>
+          <SelectField triggerId="tariff-billing" options={[
+            { value: 'keep', label: 'Без изменений' },
+            ...Object.entries(billingLabels).map(([value, label]) => ({ value, label })),
+          ]} value={watch('billingState') ?? 'keep'} onValueChange={value => setValue('billingState',
+            value === 'paid' || value === 'free' || value === 'unknown' ? value : undefined)} />
+        </FormField>
         <FormField label="Ставка" htmlFor="tariff-rate" error={errors[field]?.message}>
-          <Input key={field} type="number" step="any" min={0} required {...register(field, { valueAsNumber: true })} />
+          <Input key={field} type="number" step="any" min={0} required {...register(field, { valueAsNumber: true, shouldUnregister: true })} />
         </FormField>
         <FormField label="Валюта" htmlFor="tariff-currency" error={errors.currency?.message}>
           <Input maxLength={3} {...register('currency')} />

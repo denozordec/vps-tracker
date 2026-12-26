@@ -52,6 +52,27 @@ describe('Финансовые журналы', () => {
     expect(result.sums.direct).toBe(25)
     expect(journalExport(result.rows, data, money)[1]).toMatchObject({ 'Сумма в RUB': '' })
   })
+  it('выгружает календарный день браузера и исходную метку в обоих журналах', () => {
+    const date = new Date(2026, 11, 26, 0, 30).toISOString()
+    const rows = journalExport([{ ...entry, date }, { ...data.balanceLedger[0], date }], data, money)
+    for (const row of rows) expect(row).toMatchObject({ Дата: '2026-12-26', 'Исходная дата': date })
+    expect(journalExport([entry], data, money)[0].Дата).toBe('2026-03-01')
+  })
+  it.each([100, 107, 109])('суммирует %i дробных курсов до округления и сохраняет курс ответа для CSV', n => {
+    const providers = data.providers.map(p => ({ ...p, usdRate: '90.005' }))
+    const context = transactionAmounts({ ...data, providers }, null)
+    const rows = Array.from({ length: n }, (_, i) => ({
+      ...entry, id: String(i), amount: 1, currency: 'USD', currentRate: 90.005, currentBase: 'RUB',
+    }))
+    const expected = Number((BigInt(n) * 90005n + 5n) / 10n) / 100
+    expect(journalSelection(rows, data, context, {}, '').total).toBe(expected)
+    const csvRows = journalExport(rows, { ...data, settings: [{ id: 's', baseCurrency: 'EUR' }] }, money)
+    const millis = csvRows.reduce((sum, row) => sum + BigInt(row.Сумма) * BigInt(String(row.Курс).replace('.', '')), 0n)
+    expect(Number((millis + 5n) / 10n) / 100).toBe(expected)
+    expect(csvRows[0]).toMatchObject({ Курс: 90.005, 'Сумма в RUB': 90.01 })
+    expect(financeCsv(csvRows)).toContain(';90,005;')
+    expect(journalExport([{ ...entry, currentRate: null }], data, context)[0]).toMatchObject({ Курс: 'Нет курса', 'Сумма в RUB': '' })
+  })
   it('сохраняет валюту истории и привязку VPS в журнале после обновления валюты остатка', () => {
     const account = data.providerAccounts.find(a => a.id === server.providerAccountId)!
     const changed = { ...data, providerAccounts: [{ ...account, currency: 'RUB', balanceCurrency: 'USD' }] }

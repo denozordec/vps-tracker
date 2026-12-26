@@ -3,7 +3,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Building2Icon, CoinsIcon, CpuIcon, FolderIcon, HardDriveIcon, MemoryStickIcon, ServerIcon } from 'lucide-react'
 import { Button } from '@cfdm/ui/components/button'
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { AnalyticsPage } from '@/components/analytics-page'
 import { CountryFlag } from '@/components/country-flag'
 import type { DataGridColumn } from '@/components/data-grid-types'
@@ -19,7 +19,6 @@ import { allocateResources, type GroupBy, type ResourceRow } from '@/lib/resourc
 import '@/styles/resources.css'
 
 export const Route = createFileRoute('/_auth/resources')({
-  loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(snapshotQueryOptions()),
   component: ResourcesPage,
 })
 
@@ -72,7 +71,8 @@ function serverColumns(money: (amount: number) => string): DataGridColumn<Resour
 }
 
 function ResourcesPage() {
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
+  const snapshot = isError ? undefined : data
   const settings = snapshot?.settings[0]
   const { data: rates = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
   const [filters, setFilters] = useState<Filter<string>[]>([])

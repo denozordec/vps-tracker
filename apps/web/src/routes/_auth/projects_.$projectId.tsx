@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { useInventorySection, ratesQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
@@ -49,6 +49,7 @@ import {
   vpsTariffComparableDailyRate,
   vpsTariffRateAmount,
 } from '@/lib/format'
+import { useEstimates } from '@/queries/planning'
 import { paidUntilDates } from '@/lib/paid-until'
 import {
   findProject,
@@ -61,8 +62,6 @@ import {
 import type { Vps } from '@/types/entities'
 
 export const Route = createFileRoute('/_auth/projects_/$projectId')({
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: ProjectDetailPage,
 })
 
@@ -76,10 +75,12 @@ function ProjectDetailPage() {
   const { projectId } = Route.useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, sectionData: payments, isLoading, isError, error, refetch } = useInventorySection('paymentDates')
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const dates = useMemo(() => snapshot && paidUntilDates({ ...snapshot, rates: ratesData }), [snapshot, ratesData])
+  const { today, estimates } = useEstimates()
+  const dates = useMemo(() => snapshot && paidUntilDates({ ...snapshot, rates: ratesData, now: today, estimates }),
+    [snapshot, ratesData, today, estimates])
   const [editOpen, setEditOpen] = useState(false)
 
   const project = snapshot ? findProject(snapshot, projectId) : undefined
@@ -109,10 +110,10 @@ function ProjectDetailPage() {
   )
 
   const lastPaymentDate = useMemo(() => {
-    if (!snapshot) return null
+    if (!payments) return null
     const ids = new Set(projectVps.map((v) => v.id))
-    return latestPaymentDate(paymentsForVpsIds(snapshot.payments, ids))
-  }, [snapshot, projectVps])
+    return latestPaymentDate(paymentsForVpsIds(payments, ids))
+  }, [payments, projectVps])
 
   const baseCurrency = (settings?.baseCurrency ?? 'RUB').toUpperCase()
 

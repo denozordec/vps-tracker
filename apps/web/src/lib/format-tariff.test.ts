@@ -42,7 +42,7 @@ describe('vpsTariffComparableDailyRate', () => {
     expect(
       vpsTariffComparableDailyRate({
         tariffType: 'daily',
-        dailyRate: 0,
+        dailyRate: null,
         monthlyRate: 90,
       }),
     ).toBeCloseTo(3, 6)

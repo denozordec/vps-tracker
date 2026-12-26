@@ -232,7 +232,7 @@ export function aggregateBurnByProject(
     .slice(0, limit)
 }
 
-export function latestPaymentDate(payments: Payment[]): string | null {
+export function latestPaymentDate(payments: Pick<Payment, 'date'>[]): string | null {
   let latest: string | null = null
   for (const p of payments) {
     if (!latest || p.date > latest) latest = p.date
@@ -240,7 +240,7 @@ export function latestPaymentDate(payments: Payment[]): string | null {
   return latest
 }
 
-export function paymentsForVpsIds(payments: Payment[], vpsIds: Set<string>): Payment[] {
+export function paymentsForVpsIds<T extends Pick<Payment, 'vpsId'>>(payments: T[], vpsIds: Set<string>): T[] {
   return payments.filter((p) => p.vpsId && vpsIds.has(p.vpsId))
 }
 

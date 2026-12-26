@@ -41,11 +41,12 @@ export function expenseForecast(
     const date = calendarDate(vps.paidUntil)
     const cost = value(calendarCost(vps, start, end))
     const comparable = convertVpsMonthlyBurnToBase(vps, provider, data.settings, rates)
-    const due = daily ? cost : date && cost != null ? value(Number(vps.monthlyRate) * renewalCount(date, start, end)) : null
+    const due = daily || cost === 0 ? cost : date && cost != null ? value(Number(vps.monthlyRate) * renewalCount(date, start, end)) : null
     return {
       id: vps.id, accountId: vps.providerAccountId, providerId: vps.providerId, cost, due,
       month: value(calendarCost(vps, month.start, month.end)),
       comparable: currency && Number.isFinite(comparable) && hasTariffRate(vps) ? comparable : null,
+      balance: estimates.get(vps.providerAccountId),
       reasons: issues.get(vps.id) ?? [], topUp: null as number | null, balanceReason: '',
     }
   })

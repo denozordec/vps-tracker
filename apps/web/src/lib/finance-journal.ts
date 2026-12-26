@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { roundMoney } from '@cfdm/shared/utils/billing'
+import { MoneySum } from '@cfdm/shared/utils/money'
 import { operationStatus } from '@cfdm/shared/contracts/financial-plan'
+import { journalTotals } from '@cfdm/shared/contracts/finance-journal'
 import { effectiveAccountBalanceCurrency } from './account'
 import { canonicalPaymentType, localDateKey, paymentTypeLabel } from './format'
 import { calendarDate } from './paid-until'
@@ -8,7 +9,7 @@ import type { transactionAmounts } from './chart-analytics'
 import type { BalanceLedgerRow, DataSnapshot, Payment } from '@/types/entities'
 
 type Money = ReturnType<typeof transactionAmounts>
-export type Entry = Payment | BalanceLedgerRow
+export type Entry = (Payment | BalanceLedgerRow) & { currentRate?: number | null; currentBase?: string }
 const id = z.string().trim().min(1).max(128).optional().catch(undefined)
 const date = z.string().length(10).refine(v => !!calendarDate(v)).optional().catch(undefined)
 const common = z.object({
@@ -55,11 +56,9 @@ function operation(row: Entry) {
 export function journalSelection<T extends Entry>(entries: T[], data: DataSnapshot, money: Money, filter: JournalFilters, query: string) {
   const rows: T[] = []
   const counts = { all: 0, direct: 0, topup: 0, charges: 0, credit: 0, debit: 0 }
-  const sums = { direct: 0, topup: 0, charges: 0, credit: 0, debit: 0 }
+  const totals = journalTotals()
   const servers = new Map(data.vps.map(v => [v.id, v]))
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const originals = new Map<string, number>()
-  let missing = 0
   for (const row of entries) {
     const account = money.accounts.get(row.providerAccountId)
     if (filter.provider && filter.provider !== account?.providerId) continue
@@ -87,33 +86,31 @@ export function journalSelection<T extends Entry>(entries: T[], data: DataSnapsh
     counts[kind]++
     if (filter.kind && filter.kind !== kind) continue
     rows.push(row)
-    const amount = money.transactionValue(row)
-    if (!Number.isFinite(amount)) missing++
-    sums[kind] += amount
-    originals.set(currency, (originals.get(currency) ?? 0) + (kind === 'debit' ? -row.amount : row.amount))
+    totals.add(kind, row.amount, currency, money.transactionRate(row))
   }
-  const total = sums.credit - sums.debit + sums.direct + sums.topup + sums.charges
-  return { rows, counts, sums, total, originals, missing }
+  return { rows, counts, ...totals.result() }
 }
 
 export function journalExport(rows: Entry[], data: DataSnapshot, money: Money, status: JournalFilters['status'] = 'posted') {
   const servers = new Map(data.vps.map(v => [v.id, v]))
-  const base = (data.settings[0]?.baseCurrency || 'RUB').toUpperCase()
+  const base = rows[0]?.currentBase ?? (data.settings[0]?.baseCurrency || 'RUB').toUpperCase()
   return rows.map(row => {
     const account = money.accounts.get(row.providerAccountId)
     const server = 'vpsId' in row && row.vpsId ? servers.get(row.vpsId) : undefined
-    const value = money.transactionValue(row)
+    const rate = row.currentRate === undefined ? money.transactionRate(row) : row.currentRate
+    const value = new MoneySum().add(row.amount, rate).rounded()
+    const date = calendarDate(row.date)
     const sign = 'direction' in row && row.direction === 'debit' ? -1 : 1
     return {
-      ID: row.id, Дата: row.date, Операция: operation(row),
+      ID: row.id, Дата: date ? localDateKey(date) : row.date, 'Исходная дата': row.date, Операция: operation(row),
       Статус: { posted: 'Проведено', planned: 'Запланировано', cancelled: 'Отменено' }[status],
       'Начало услуги': row.serviceFrom ?? '', 'Конец услуги': row.serviceUntil ?? '',
       Хостер: (account && money.providerById.get(account.providerId)?.name) || '',
       Аккаунт: account?.name || row.providerAccountId, 'ID аккаунта': row.providerAccountId,
       'Внешний ID': 'direction' in row ? '' : row.externalId ?? '',
       VPS: server?.dns || server?.ip || '', IP: server?.ip ?? '', Проект: server?.project ?? '',
-      Сумма: sign * row.amount, Валюта: money.transactionCurrency(row),
-      ['Сумма в ' + base]: Number.isFinite(value) ? sign * roundMoney(value) : '', Заметка: row.note || '',
+      Сумма: sign * row.amount, Валюта: money.transactionCurrency(row), Курс: rate ?? 'Нет курса',
+      ['Сумма в ' + base]: Number.isFinite(value) ? sign * value : '', Заметка: row.note || '',
     }
   })
 }

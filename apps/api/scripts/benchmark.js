@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { mock } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { today, now, fixture, seed } from './benchmark-fixture.js'
 
 const { values } = parseArgs({ options: {
   root: { type: 'string' }, out: { type: 'string' }, compare: { type: 'string' }, revision: { type: 'string' },
@@ -14,9 +15,6 @@ const { values } = parseArgs({ options: {
 const root = resolve(values.root ?? fileURLToPath(new URL('../../../', import.meta.url)))
 const revision = values.revision ?? (existsSync(resolve(root, '.git'))
   ? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() : 'archive')
-const today = '2026-12-26'
-const now = today + 'T12:00:00.000Z'
-const fixture = { now, timezone: 'UTC', accounts: 25, vps: 500, days: 730, operations: [5000, 50000] }
 const rounds = 2, warmup = 3, repetitions = 25
 const report = {
   revision, fixture, rounds, warmup, repetitions,
@@ -27,30 +25,6 @@ Object.assign(process.env, { DB_PATH: ':memory:', VITEST: 'true', AUTH_REQUIRED:
 mock.timers.enable({ apis: ['Date'], now: Date.parse(now) })
 const { buildApp } = await import(pathToFileURL(resolve(root, 'apps/api/dist/index.js')))
 const { getSqlite, closeDb } = await import(pathToFileURL(resolve(root, 'packages/db/dist/index.js')))
-
-function seed(db, operations) {
-  db.exec("UPDATE settings SET baseCurrency='RUB', ratesUrl=''; INSERT INTO providers(id,name,baseCurrency) VALUES('p','Hoster','RUB')")
-  const account = db.prepare(`INSERT INTO provider_accounts
-    (id,name,providerId,currency,balance_api,balance_currency,balance_updated_at) VALUES(?,?,'p','RUB',20000,'RUB',?)`)
-  const vps = db.prepare(`INSERT INTO vps (id,providerId,providerAccountId,ip,status,tariffType,currency,dailyRate,createdAt)
-    VALUES(?,'p',?,?,'active','daily','RUB',10,?)`)
-  const payment = db.prepare(`INSERT INTO payments (id,type,date,providerAccountId,vpsId,currency,amount,note)
-    VALUES(?,'direct',?,?,?,'RUB',170,?)`)
-  const debit = db.prepare(`INSERT INTO balance_ledger (id,type,date,providerAccountId,vpsId,currency,amount,direction,note)
-    VALUES(?,'manual',?,?,?,'RUB',10,'debit',?)`)
-  db.transaction(() => {
-    for (let i = 0; i < fixture.accounts; i++) account.run('a' + i, 'account ' + i, now)
-    for (let i = 0; i < fixture.vps; i++) {
-      vps.run('v' + i, 'a' + i % fixture.accounts, `192.0.${Math.floor(i / 250)}.${i % 250 + 1}`, now)
-    }
-    for (let i = 0; i < operations / 2; i++) {
-      const day = new Date(Date.parse(now) - (i % fixture.days) * 86400000).toISOString().slice(0, 10)
-      const row = [day, 'a' + i % fixture.accounts, 'v' + i % fixture.vps]
-      payment.run('pay' + i, ...row, i % 100 ? 'Monthly payment' : 'Monthly checked')
-      debit.run('mov' + i, ...row, i % 100 ? 'Daily charges' : 'Daily checked')
-    }
-  })()
-}
 
 // Считаем исполнения, включая повторные вызовы подготовленного запроса, только в процессе замера.
 let reads, requests
@@ -67,14 +41,19 @@ report.environment.sqlite = getSqlite().prepare('SELECT sqlite_version()').pluck
 
 function financePlans(queries, ranged) {
   return ['payments', 'balance_ledger'].map(table => {
-    const query = queries.find(q => q.sql.toLowerCase().replaceAll('"', '').includes('from ' + table))
+    const sources = queries.filter(q => q.sql.toLowerCase().replaceAll('"', '').includes('from ' + table))
+    const query = sources.find(q => /select id,spaceId,type,date/i.test(q.sql) &&
+      q.sql.toLowerCase().split('union all')[0].includes('from ' + table)) ?? sources.at(-1)
     assert.ok(query, `Нет чтения ${table}`)
     const db = getSqlite()
     // Для iterate() считаем строки вне замера, без обёртки на каждую запись.
     const rows = query.rows ?? db.prepare(`SELECT count(*) FROM (${query.sql})`).pluck().get(...query.args)
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + query.sql).all(...query.args).map(row => row.detail)
     if (ranged) assert.match(plan.join(' '), /USING .*INDEX .*spaceId=.*date>.*date</i, `${table}: ${plan}`)
-    return { table, rows, plan }
+    const probe = sources.find(q => /^SELECT 1 FROM/i.test(q.sql))
+    const index = probe && db.prepare('EXPLAIN QUERY PLAN ' + probe.sql).all(...probe.args).map(row => row.detail)
+    if (index) assert.match(index.join(' '), /snapshot_extra/)
+    return { table, rows, plan, index }
   })
 }
 
@@ -87,12 +66,14 @@ async function probe(send) {
   requests = 0
   reads = []
   const start = performance.now()
+  const cpu = process.cpuUsage()
   const response = await send()
   const elapsed = performance.now() - start
+  const { user, system } = process.cpuUsage(cpu)
   const queries = reads
   reads = undefined
   assert.equal(requests, 1, `HTTP: ${requests} вместо 1`)
-  return { response, elapsed, queries }
+  return { response, elapsed, queries, cpuMs: (user + system) / 1000 }
 }
 
 async function run(app, operations, round) {
@@ -116,16 +97,21 @@ async function run(app, operations, round) {
     const headers = tag ? { 'if-none-match': tag } : {}
     const result = { operations, round, label, maxBytes, maxReads, requests: 0, sqlReads: 0, errors: 0 }
     report.results.push(result)
-    const times = []
+    const times = [], cpu = []
+    let lastTag
     let first
     try {
       for (let i = 0; i < 1 + warmup + repetitions; i++) {
         // Даём Fastify завершить предыдущий ответ и освободить буферы вне замера.
         await new Promise(resolve => setImmediate(resolve))
         invalidate?.(i)
-        const { response, elapsed, queries } = await probe(() => app.inject({ url, headers }))
+        const { response, elapsed, queries, cpuMs } = await probe(() => app.inject({ url, headers }))
         const bytes = response.rawPayload.length
         assert.equal(response.statusCode, tag ? 304 : 200)
+        if (url === snapshot && invalidate) {
+          assert.notEqual(response.headers.etag, lastTag)
+          lastTag = response.headers.etag
+        }
         assert.ok(bytes <= maxBytes, `байты: ${bytes} > ${maxBytes}`)
         assert.ok(queries.length <= maxReads, `SQL: ${queries.length} > ${maxReads}`)
         if (url === summary || url === charts) assert.equal(response.headers['x-finance-cache'], first && !invalidate ? 'hit' : 'miss')
@@ -145,12 +131,14 @@ async function run(app, operations, round) {
           result.sqlReads = Math.max(result.sqlReads, queries.length)
           result.bytes = bytes
           times.push(elapsed)
+          cpu.push(cpuMs)
         }
       }
       times.sort((a, b) => a - b)
       const percentile = q => +times[Math.ceil(q * repetitions) - 1].toFixed(3)
       result.medianMs = percentile(0.5)
       result.p95Ms = percentile(0.95)
+      result.cpuMs = +(cpu.reduce((a, b) => a + b, 0) / cpu.length).toFixed(3)
       result.memory = process.memoryUsage()
       console.log(JSON.stringify(result))
       return first.headers.etag
@@ -164,18 +152,32 @@ async function run(app, operations, round) {
     assert.deepEqual([data.totalVpsCount, data.activeVpsCount, data.accountCount], [500, 500, 25])
     assert.deepEqual([data.monthlyBurnEstimate, data.totalBalanceApi], [150000, 500000])
   })
-  const etag = await measure(snapshot, 410000 + operations * 190, 20, data => {
+  const checkSnapshot = data => {
     unique(data.vps, 500)
     unique(data.providerAccounts, 25)
     unique(data.payments, n)
     unique(data.balanceLedger, n)
-  })
+    assert.ok(data.payments.every(row => row.amount === 170 && row.currency === 'RUB'))
+    assert.ok(data.balanceLedger.every(row => row.amount === 10 && row.direction === 'debit'))
+  }
+  const etag = await measure(snapshot, 410000 + operations * 190, 20, checkSnapshot)
   assert.ok(etag, 'У снимка отсутствует ETag')
   await measure(snapshot, 0, 5, null, { tag: etag })
+  // Two real edits with a stable final payload. A new ETag must force a full rebuild.
+  const change = getSqlite().prepare("UPDATE payments SET note = ? WHERE id = 'pay1'")
+  const invalidate = getSqlite().transaction(() => {
+    change.run('changed')
+    change.run('Monthly payment')
+  })
+  await measure(snapshot, 410000 + operations * 190, 20, checkSnapshot, { invalidate })
   await measure('/api/inventory', 430000, 15, data => {
     unique(data.vps, 500)
     unique(data.providerAccounts, 25)
     assert.equal(data.balanceLedger.reduce((sum, row) => sum + row.amount, 0), 10 * n)
+  })
+  await measure('/api/inventory/estimates', 12000, 15, data => {
+    assert.equal(data.estimates.length, fixture.accounts)
+    assert.ok(data.estimates.every(([, value]) => value.amount === 20000))
   })
   for (const [path, amount] of [['payments', 170], ['balance-ledger', -10]]) {
     for (const search of ['', '&q=checked']) {
@@ -197,10 +199,21 @@ async function run(app, operations, round) {
   // Смена курса до запроса сбрасывает кеш и не меняет рублёвые суммы.
   const rate = getSqlite().prepare("UPDATE providers SET usdRate = ? WHERE id = 'p'")
   await measure(summary, 4000, 12, checkReport, { invalidate: i => rate.run(90 + i % 2) })
+  let detailRevision
   await measure(details, 30000 + 179 * pairs * 2 * 190, 12, data => {
     unique(data.payments, 179 * pairs)
     unique(data.balanceLedger, 179 * pairs)
+    detailRevision = data.revision
   })
+  if (!values.root || detailRevision) {
+    const current = summary + '&detail=current'
+    await measure(current, 30000 + 87 * pairs * 2 * 190, 12, data => {
+      unique(data.payments, 87 * pairs)
+      unique(data.balanceLedger, 87 * pairs)
+    })
+    assert.match(detailRevision, /^[a-f0-9]{64}$/)
+    await measure(current + '&revision=' + detailRevision, 64, 5, data => assert.deepEqual(data, { unchanged: true }))
+  }
   await measure(charts, 4000, 12, data => {
     const annualPairs = operations === 5000 ? 1390 : 12420
     assert.equal(data.expenseCount, annualPairs * 2)
@@ -245,7 +258,11 @@ try {
     for (const operations of fixture.operations) {
       const app = await buildApp()
       try {
+        const start = performance.now()
         seed(getSqlite(), operations)
+        const seedMs = performance.now() - start
+        report.writes ??= []
+        report.writes.push({ round, operations, seedMs: +seedMs.toFixed(3) })
         await run(app, operations, round)
       } finally {
         await app.close()

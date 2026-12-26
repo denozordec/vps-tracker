@@ -32,6 +32,7 @@ describe('Финансовая история', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     resetTestDb()
     seedTestProvider()
+    getSqlite().exec("UPDATE providers SET baseCurrency='RUB'")
     seedTestProviderAccount()
     settingsRepository.upsertForSpace(MAIN_SPACE_ID, { baseCurrency: 'RUB', ratesUrl: 'https://rates.test/history' })
     spacesRepository.create({ id: 'other', name: 'Other', slug: 'other' })

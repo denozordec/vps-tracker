@@ -38,7 +38,6 @@ import {
   topologyKeys,
   topologyListQueryOptions,
 } from '@/queries/topology'
-import { snapshotQueryOptions } from '@/queries/snapshot'
 import type { TopologyDocument } from '@cfdm/shared/contracts/topology'
 
 export const Route = createFileRoute('/_auth/topology')({
@@ -55,8 +54,6 @@ function TopologyPage() {
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [deleteOpen, setDeleteOpen] = useState(false)
-
-  useQuery(snapshotQueryOptions(spaceId))
 
   useEffect(() => {
     if (!listQuery.data?.length) {

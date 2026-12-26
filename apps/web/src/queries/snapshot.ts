@@ -1,11 +1,12 @@
 import { normalizeRatesPayload } from '@cfdm/shared/utils/billing'
 import { applyInventoryDelta, type InventoryDelta } from '@cfdm/shared/utils/inventory'
-import type { QueryFunctionContext } from '@tanstack/react-query'
+import { useQuery, type QueryFunctionContext } from '@tanstack/react-query'
+import { useMemo } from 'react'
 import type { DataSnapshot, VpsDomain } from '@/types/entities'
 import { queryClient } from '../lib/queryClient'
 import { api, fetchApi } from '../lib/api-client'
 import { getClaims } from '../lib/auth'
-import { getStoredSpaceId } from '../lib/space'
+import { getStoredSpaceId, useSpaceId } from '../lib/space'
 
 export const snapshotKeys = {
   all: ['snapshot'] as const,
@@ -28,7 +29,8 @@ type Inventory = DataSnapshot & { revision: string }
 
 /** Только данные списка и остатки по счетам. История не входит в эту выборку. */
 export const inventoryQueryOptions = (spaceId = getStoredSpaceId()) => {
-  const queryKey = [...snapshotKeys.space(spaceId), 'inventory', getClaims()?.sub] as const
+  const claims = getClaims()
+  const queryKey = [...snapshotKeys.space(spaceId), 'inventory', claims?.sub, claims?.permissions, claims?.is_admin] as const
   return {
     queryKey,
     queryFn: async ({ client, signal }: QueryFunctionContext): Promise<Inventory> => {
@@ -52,12 +54,47 @@ export const inventoryQueryOptions = (spaceId = getStoredSpaceId()) => {
   }
 }
 
-export const inventoryDomainsQueryOptions = (spaceId = getStoredSpaceId()) => ({
-  queryKey: [...inventoryQueryOptions(spaceId).queryKey, 'domains'] as const,
-  queryFn: () => api.get<VpsDomain[]>('inventory/domains', spaceId),
+const sections = {
+  vpsDomains: 'domains',
+  activeTariffs: 'tariffs',
+  syncLog: 'sync-log',
+  paymentDates: 'payment-dates',
+}
+
+type Sections = {
+  vpsDomains: VpsDomain[]
+  activeTariffs: DataSnapshot['activeTariffs']
+  syncLog: DataSnapshot['syncLog']
+  paymentDates: Pick<DataSnapshot['payments'][number], 'vpsId' | 'date'>[]
+}
+
+const sectionQueryOptions = <K extends keyof Sections>(section: K, spaceId = getStoredSpaceId()) => ({
+  queryKey: [...inventoryQueryOptions(spaceId).queryKey, sections[section]] as const,
+  queryFn: ({ signal }: QueryFunctionContext) => fetchApi<Sections[K]>('/api/inventory/' + sections[section], { signal }, spaceId),
   staleTime: 30_000,
   refetchInterval: 30_000,
 })
+
+export const inventoryDomainsQueryOptions = (spaceId = getStoredSpaceId()) => sectionQueryOptions('vpsDomains', spaceId)
+
+/** Догружаем раздел параллельно, не подменяя общий кеш инвентаря. */
+export function useInventorySection<K extends keyof Sections>(section: K, enabled = true) {
+  const { spaceId } = useSpaceId()
+  const inventory = useQuery(inventoryQueryOptions(spaceId))
+  const extra = useQuery({ ...sectionQueryOptions(section, spaceId), enabled })
+  const error = inventory.error ?? (enabled ? extra.error : null)
+  const data = useMemo(() => {
+    if (error || !inventory.data) return undefined
+    if (!enabled) return inventory.data
+    if (!extra.data) return undefined
+    return { ...inventory.data, [section]: extra.data }
+  }, [inventory.data, extra.data, enabled, section, error])
+  return {
+    data, sectionData: extra.data, isLoading: inventory.isLoading || extra.isLoading,
+    isError: Boolean(error), error,
+    refetch: () => Promise.all([inventory.refetch(), enabled && extra.refetch()]),
+  }
+}
 
 export const vpsHistoryQueryOptions = (vpsId: string, spaceId = getStoredSpaceId()) => ({
   queryKey: [...inventoryQueryOptions(spaceId).queryKey, 'history', vpsId] as const,

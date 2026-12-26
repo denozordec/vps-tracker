@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { api, ApiError } from '@/lib/api-client'
 import { ResourcePage, columnDefFromDataGrid } from '@/components/reui-kit'
 import type { DataGridColumn } from '@/components/data-grid-types'
@@ -37,8 +37,6 @@ import {
 
 export const Route = createFileRoute('/_auth/projects')({
   validateSearch: (search): { view?: 'budgets' } => search.view === 'budgets' ? { view: 'budgets' } : {},
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: ProjectsPage,
 })
 
@@ -49,7 +47,8 @@ function ProjectsPage() {
   const { view } = Route.useSearch()
   const { spaceId } = useSpaceId()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions(spaceId))
+  const { data, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions(spaceId))
+  const snapshot = isError ? undefined : data
   const budgetSpace = snapshot?.spaceId ?? spaceId ?? 'space-main'
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl, spaceId))

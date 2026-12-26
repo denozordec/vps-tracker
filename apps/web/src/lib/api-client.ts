@@ -377,12 +377,12 @@ export const api = {
   deleteProject: (id: string) =>
     fetchApi<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  fetchTopologyList: () =>
-    fetchApi<import('@cfdm/shared/contracts/topology').TopologyDiagramListItem[]>('/api/topology'),
+  fetchTopologyList: (spaceId?: string | null) =>
+    fetchApi<import('@cfdm/shared/contracts/topology').TopologyDiagramListItem[]>('/api/topology', {}, spaceId),
 
-  fetchTopology: (id: string) =>
+  fetchTopology: (id: string, spaceId?: string | null) =>
     fetchApi<import('@cfdm/shared/contracts/topology').TopologyDiagram>(
-      `/api/topology/${encodeURIComponent(id)}`,
+      `/api/topology/${encodeURIComponent(id)}`, {}, spaceId,
     ),
 
   createTopology: (payload: import('@cfdm/shared/contracts/topology').TopologyCreateInput) =>
@@ -406,7 +406,7 @@ export const api = {
   deleteTopology: (id: string) =>
     fetchApi<void>(`/api/topology/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  fetchAuditLog: (limit = 100) =>
+  fetchAuditLog: (limit = 100, spaceId?: string | null) =>
     fetchApi<Array<{
       id: string
       entity: string
@@ -415,7 +415,7 @@ export const api = {
       diff: Record<string, unknown> | null
       actorUserId?: string | null
       createdAt: string
-    }>>(`/api/audit?limit=${limit}`),
+    }>>(`/api/audit?limit=${limit}`, {}, spaceId),
 
   fetchCensorcheckCurrent: () =>
     fetchApi<{ items: import('@/components/censorcheck/types').CensorcheckRunDto[] }>(

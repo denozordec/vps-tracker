@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions } from '@/queries/snapshot'
 import { savePlan, useJournal } from '@/queries/finance-journal'
 import { useSpaceId } from '@/lib/space'
 import { api, ApiError } from '@/lib/api-client'
@@ -37,12 +37,7 @@ function PaymentsPage() {
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions(spaceId))
   const journal = useJournal<Payment>('payments', search)
   const planned = search.status === 'planned'
-  const settings = snapshot?.settings?.[0]
-  const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const money = useMemo(
-    () => transactionAmounts(snapshot, ratesData),
-    [snapshot, ratesData],
-  )
+  const money = useMemo(() => transactionAmounts(snapshot, null), [snapshot])
   const { transactionCurrency } = money
   const [open, setOpen] = useState(false)
   const [formDefaults, setFormDefaults] = useState<PaymentFormValues>(
@@ -104,7 +99,7 @@ function PaymentsPage() {
   }
 
   const recent = journal.data?.recent
-  const base = settings?.baseCurrency || 'RUB'
+  const base = journal.data?.rows[0]?.currentBase ?? money.base
 
   return (
     <CrudListPage
@@ -147,7 +142,7 @@ function PaymentsPage() {
       }
     >
       {data => (
-        <JournalTable key={spaceId} journal={journal} editPlan={openEdit} snapshot={data} rates={ratesData} money={money}
+        <JournalTable key={spaceId} journal={journal} editPlan={openEdit} snapshot={data} money={money}
           filters={search} onFilters={next => void navigate({ search: paymentSearch.parse(next), replace: true, resetScroll: false })}
           actions={(p, extra) => (
             <RowActions

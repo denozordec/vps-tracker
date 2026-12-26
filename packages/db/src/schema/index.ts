@@ -1,5 +1,6 @@
 import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core'
 import { sql } from 'drizzle-orm'
+import { extendedSnapshotRow } from '../snapshot-columns.js'
 
 export const spaces = sqliteTable('spaces', {
   id: text('id').primaryKey(),
@@ -153,6 +154,7 @@ export const vpsTariffHistory = sqliteTable('vps_tariff_history', {
   spaceId: text('spaceId').notNull().references(() => spaces.id),
   vpsId: text('vpsId').notNull().references(() => vps.id, { onDelete: 'cascade' }),
   effectiveFrom: text('effectiveFrom').notNull(),
+  billingState: text('billingState', { enum: ['paid', 'free', 'unknown'] }),
   tariffType: text('tariffType'),
   dailyRate: real('dailyRate'),
   monthlyRate: real('monthlyRate'),
@@ -220,6 +222,9 @@ export const payments = sqliteTable('payments', {
 }, (t) => ({
   payments_account: index('payments_account').on(t.providerAccountId),
   payments_space_date: index('payments_space_date').on(t.spaceId, t.date),
+  snapshotExtra: index('payments_snapshot_extra').on(t.spaceId).where(sql.raw(extendedSnapshotRow)),
+  payments_space_account_currency_date: index('payments_space_account_currency_date')
+    .on(t.spaceId, t.providerAccountId, t.currency, t.type, t.amount, t.date),
   pendingFx: index('payments_pending_fx').on(t.spaceId, t.fxDate)
     .where(sql`${t.fxRate} is null and ${t.fxDate} is not null`),
 }))
@@ -241,6 +246,7 @@ export const balanceLedger = sqliteTable('balance_ledger', {
   note: text('note'),
 }, (t) => ({
   ledger_space_date: index('ledger_space_date').on(t.spaceId, t.date),
+  snapshotExtra: index('balance_ledger_snapshot_extra').on(t.spaceId).where(sql.raw(extendedSnapshotRow)),
   ledger_space_account_currency_date: index('ledger_space_account_currency_date')
     .on(t.spaceId, t.providerAccountId, t.currency, t.direction, t.amount, t.date),
   pendingFx: index('balance_ledger_pending_fx').on(t.spaceId, t.fxDate)

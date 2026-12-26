@@ -7,6 +7,7 @@ export type FxMode = 'current' | 'historical'
 
 export interface FinanceOperation {
   id: string
+  spaceId?: string
   type: string
   providerAccountId?: string | null
   vpsId?: string | null
@@ -35,27 +36,55 @@ export function isExpense(row: Pick<FinanceOperation, 'type' | 'direction'>): bo
   return 'direction' in row ? row.direction === 'debit' : isExpensePayment(row.type)
 }
 
+/** Only timestamps move with the viewer's time zone. The stored quote day stays unchanged. */
+export function financeDay(zone: string) {
+  const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  return (input: string) => {
+    if (input.length === 10) return input
+    const date = new Date(input)
+    return Number.isFinite(date.getTime()) ? fmt.format(date) : null
+  }
+}
+
 /** У платежа приоритет над его отражением в журнале. Связь с VPS может быть только у движения. */
 export function financeOperations<P extends FinanceOperation, L extends FinanceOperation>(
-  payments: readonly P[], ledger: readonly L[], today: Date, start?: Date,
+  payments: readonly P[], ledger: readonly L[], today: Date, start?: Date, end = today,
 ) {
-  const rows = new Map<string, { row: P | L; date: Date }>()
-  for (const journal of [payments, ledger]) {
-    for (const row of journal) {
-      const date = calendarDate(row.date)
-      if (!date || date > today || (start && date < start)) continue
-      const key = JSON.stringify([row.providerAccountId || '', row.id, isExpense(row)])
-      const payment = rows.get(key)
-      if (!payment) rows.set(key, { row, date })
-      else {
-        if (!payment.row.vpsId && row.vpsId) payment.row = { ...payment.row, vpsId: row.vpsId }
-        if (!payment.row.serviceFrom && !payment.row.serviceUntil && row.serviceFrom && row.serviceUntil) {
-          payment.row = { ...payment.row, serviceFrom: row.serviceFrom, serviceUntil: row.serviceUntil }
-        }
-      }
+  const rows: { row: P | L; date: Date }[] = []
+  const byId = new Map<string, { row: P; date: Date }>()
+  const days = new Map<string, Date | null>()
+  function posted(input: string) {
+    let date = days.get(input)
+    if (date === undefined) {
+      date = calendarDate(input)
+      if (date && date > today) date = null
+      days.set(input, date)
+    }
+    return date
+  }
+  // IDs are unique within each journal. A posted payment outside the period still owns its mirror.
+  for (const row of payments) {
+    const date = posted(row.date)
+    if (!date) continue
+    const payment = { row, date }
+    byId.set(row.id, payment)
+    if ((!start || date >= start) && date <= end) rows.push(payment)
+  }
+  for (const row of ledger) {
+    const date = posted(row.date)
+    if (!date) continue
+    const payment = byId.get(row.id)
+    if (!payment || payment.row.spaceId !== row.spaceId ||
+      (payment.row.providerAccountId || '') !== (row.providerAccountId || '') || isExpense(payment.row) !== isExpense(row)) {
+      if ((!start || date >= start) && date <= end) rows.push({ row, date })
+      continue
+    }
+    if (!payment.row.vpsId && row.vpsId) payment.row = { ...payment.row, vpsId: row.vpsId }
+    if (!payment.row.serviceFrom && !payment.row.serviceUntil && row.serviceFrom && row.serviceUntil) {
+      payment.row = { ...payment.row, serviceFrom: row.serviceFrom, serviceUntil: row.serviceUntil }
     }
   }
-  return Array.from(rows.values())
+  return rows
 }
 
 export function transactionAmounts<A extends PaidUntilAccount, P extends Provider & { id: string }>(
@@ -66,6 +95,7 @@ export function transactionAmounts<A extends PaidUntilAccount, P extends Provide
   } | undefined,
   rates: RatesData | null,
   mode: FxMode = 'current',
+  onMissingRate?: () => void,
 ) {
   const providerById = new Map(snapshot?.providers.map(p => [p.id, p]))
   const accounts = new Map(snapshot?.providerAccounts.map(a => [a.id, a]))
@@ -88,10 +118,12 @@ export function transactionAmounts<A extends PaidUntilAccount, P extends Provide
     const account = accounts.get(row.providerAccountId ?? '')
     const provider = account && providerById.get(account.providerId ?? '')
     const result = convertWithProviderRate(1, from, provider, snapshot?.settings ?? null, rates)
-    return result.source === 'no-rates' ? null : result.value
+    if (result.source !== 'no-rates') return result.value
+    if (row.amount !== 0) onMissingRate?.()
+    return null
   }
   function transactionValue(row: FinanceOperation) {
     return row.amount === 0 ? 0 : row.amount * (transactionRate(row) ?? NaN)
   }
-  return { accounts, providerById, mode, transactionCurrency, transactionRate, transactionValue }
+  return { accounts, providerById, base, mode, transactionCurrency, transactionRate, transactionValue }
 }

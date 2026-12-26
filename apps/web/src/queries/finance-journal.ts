@@ -8,7 +8,7 @@ import type { Entry, JournalFilters } from '@/lib/finance-journal'
 import { useSpaceId } from '@/lib/space'
 import { inventoryQueryOptions } from './snapshot'
 
-export type JournalRow<T> = T & { planId?: string | null }
+export type JournalRow<T> = T & Pick<Entry, 'currentBase' | 'currentRate'> & { planId?: string | null }
 
 export function useJournal<T extends Entry>(path: 'payments' | 'balance-ledger', filters: JournalFilters, enabled = true) {
   const { spaceId } = useSpaceId()
@@ -21,7 +21,7 @@ export function useJournal<T extends Entry>(path: 'payments' | 'balance-ledger',
     return () => clearTimeout(timer)
   }, [query])
 
-  const params = new URLSearchParams()
+  const params = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
   for (const [key, value] of Object.entries(filters)) {
     if (value && key !== 'view') params.set(key, value)
   }

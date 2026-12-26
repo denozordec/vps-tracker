@@ -140,8 +140,9 @@ export function ProviderAccountEditSheet({
                     : estimate?.reason || 'нет данных'
                 }</b></p>
                 <p className="text-xs text-muted-foreground">
-                  Учтены движения после снимка и полные расчётные дни всех активных VPS аккаунта.
-                  {estimate?.assumedRate && ' Без истории использованы текущие ставки.'}
+                  {estimate?.source === 'ledger'
+                    ? 'Остаток по журналу. Последнее движение · ' + (calendarDate(estimate.asOf)?.toLocaleDateString('ru-RU') ?? 'нет даты')
+                    : 'Учтены движения после снимка и полные расчётные дни VPS аккаунта.'}
                 </p>
               </div>
             )}

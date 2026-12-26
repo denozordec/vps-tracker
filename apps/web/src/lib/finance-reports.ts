@@ -1,9 +1,10 @@
 import { subMonths } from 'date-fns'
-import { roundMoney } from '@cfdm/shared/utils/billing'
+import { MoneySum } from '@cfdm/shared/utils/money'
 import { financeOperations, isExpense, type FxMode } from '@cfdm/shared/utils/finance'
 import { reportPeriod } from '@cfdm/shared/utils/report-period'
 import type { transactionAmounts } from './chart-analytics'
-import { canonicalPaymentType, localDateKey, paymentTypeLabel } from './format'
+import { canonicalPaymentType, downloadBlob, localDateKey, paymentTypeLabel } from './format'
+import { financeCsv } from './finance-csv'
 import { NO_PROJECT_KEY, projectLookup, vpsByIdMap, type ReportsPeriod } from './project-analytics'
 import type { BalanceLedgerRow, DataSnapshot, Payment, Vps } from '@/types/entities'
 
@@ -12,17 +13,17 @@ type Money = ReturnType<typeof transactionAmounts>
 
 function expenseSummary(entries: ReportEntry[], start: Date, end: Date) {
   const expenses = entries.filter(entry => isExpense(entry.row) && entry.date >= start && entry.date <= end)
-  const months = new Map<string, number>()
+  const amounts = new Map<string, MoneySum>()
   const missing = new Set<string>()
-  let total = 0
-  for (const { date, value, currency } of expenses) {
+  const total = new MoneySum()
+  for (const { date, row, rate, value, currency } of expenses) {
     if (!Number.isFinite(value)) missing.add(currency)
     const key = localDateKey(date).slice(0, 7)
-    months.set(key, (months.get(key) ?? 0) + value)
-    total += value
+    amounts.set(key, (amounts.get(key) ?? new MoneySum()).add(row.amount, rate))
+    total.add(row.amount, rate)
   }
-  for (const [key, value] of months) months.set(key, roundMoney(value))
-  return { start, end, expenses, months, total: roundMoney(total), missing: [...missing].sort() }
+  const months = new Map(Array.from(amounts, ([key, sum]) => [key, sum.rounded()]))
+  return { start, end, expenses, months, total: total.rounded(), missing: [...missing].sort() }
 }
 
 type ReportEntry = {
@@ -39,26 +40,24 @@ type ReportEntry = {
 }
 
 function breakdown(entries: ReportEntry[], group: 'project' | 'provider') {
-  const groups = new Map<string, ReportEntry['project'] & { expense: number }>()
+  const groups = new Map<string, ReportEntry['project'] & { expense: MoneySum }>()
   for (const entry of entries) {
     const item = entry[group]
-    const bucket = groups.get(item.key) ?? { ...item, expense: 0 }
-    bucket.expense += entry.value
+    const bucket = groups.get(item.key) ?? { ...item, expense: new MoneySum() }
+    bucket.expense.add(entry.row.amount, entry.rate)
     groups.set(item.key, bucket)
   }
-  return [...groups.values()].sort((a, b) => b.expense - a.expense)
-    .map(item => ({ ...item, expense: roundMoney(item.expense) }))
+  return [...groups.values()].map(item => ({ ...item, expense: item.expense.rounded() }))
+    .sort((a, b) => b.expense - a.expense)
 }
 
-export function financeReport(
+export function reportEntries(
   snapshot: DataSnapshot | undefined, money: Money, vps: Vps[], projectOnly: boolean,
-  period: ReportsPeriod, today = new Date(),
+  today: Date, from?: Date,
 ) {
   const servers = vpsByIdMap(vps)
   const findProject = projectLookup(snapshot?.serverProjects ?? [])
-  const { length, start, priorStart, priorEnd } = reportPeriod(period, today)
-  const rows = financeOperations(snapshot?.payments ?? [], snapshot?.balanceLedger ?? [], today,
-    period === 'all' ? undefined : priorStart)
+  const rows = financeOperations(snapshot?.payments ?? [], snapshot?.balanceLedger ?? [], today, from)
   const entries: ReportEntry[] = []
   for (const { row, date } of rows) {
     const server = row.vpsId ? servers.get(row.vpsId) : undefined
@@ -66,17 +65,26 @@ export function financeReport(
     const project = server && findProject(server)
     const account = money.accounts.get(row.providerAccountId)
     const providerId = account?.providerId ?? server?.providerId ?? ''
+    const rate = money.transactionRate(row)
     entries.push({
-      row, date, value: money.transactionValue(row), currency: money.transactionCurrency(row),
-      mode: money.mode, rate: money.transactionRate(row),
+      row, date, value: row.amount === 0 ? 0 : row.amount * (rate ?? NaN), currency: money.transactionCurrency(row),
+      mode: money.mode, rate,
       account: account?.name ?? row.providerAccountId, ip: server?.ip ?? '',
       project: project ? { key: project.id, name: project.name, color: project.color }
         : server ? { key: NO_PROJECT_KEY, name: 'Без проекта' } : { key: '__unassigned__', name: 'Без привязки к VPS' },
       provider: { key: providerId, name: money.providerById.get(providerId)?.name ?? 'Неизвестный хостер' },
     })
   }
-  const operations = entries.filter(entry => period === 'all' || entry.date >= start)
-    .sort((a, b) => b.date.getTime() - a.date.getTime())
+  return entries.sort((a, b) => b.date.getTime() - a.date.getTime())
+}
+
+export function financeReport(
+  snapshot: DataSnapshot | undefined, money: Money, vps: Vps[], projectOnly: boolean,
+  period: ReportsPeriod, today = new Date(),
+) {
+  const { length, start, priorStart, priorEnd } = reportPeriod(period, today)
+  const entries = reportEntries(snapshot, money, vps, projectOnly, today, period === 'all' ? undefined : priorStart)
+  const operations = period === 'all' ? entries : entries.filter(entry => entry.date >= start)
   const current = expenseSummary(operations, period === 'all' ? operations.at(-1)?.date ?? today : start, today)
   const previous = period === 'all' ? null : expenseSummary(entries, priorStart, priorEnd)
   const change = previous && previous.total > 0 && current.months.size === length && previous.months.size === length
@@ -106,8 +114,19 @@ export function financeReportRows(operations: ReportEntry[], baseCurrency: strin
     Хостер: provider.name, Аккаунт: account, Проект: project.name, VPS: ip,
     Сумма: row.amount, Валюта: currency,
     'Расчёт курса': mode === 'historical' ? 'На дату операции' : 'Текущий', Курс: rate ?? 'Нет курса',
-    ['Сумма в ' + baseCurrency]: Number.isFinite(value) ? roundMoney(value) : 'Нет курса',
+    ['Сумма в ' + baseCurrency]: Number.isFinite(value) ? new MoneySum().add(row.amount, rate).rounded() : 'Нет курса',
     Расход: isExpense(row) ? 'Да' : 'Нет',
+    'Начало услуги': row.serviceFrom ?? '', 'Конец услуги': row.serviceUntil ?? '',
     Заметка: row.note ?? '',
   }))
+}
+
+export function downloadReportCsv(filename: string, operations: ReportEntry[], currency: string) {
+  // Bound temporary strings and row objects independently of the size of the history.
+  const chunks: Blob[] = []
+  for (let i = 0; i < operations.length; i += 1000) {
+    const rows = financeReportRows(operations.slice(i, i + 1000), currency)
+    chunks.push(new Blob([financeCsv(rows, i === 0)]))
+  }
+  downloadBlob(filename, new Blob(chunks, { type: 'text/csv;charset=utf-8;' }))
 }

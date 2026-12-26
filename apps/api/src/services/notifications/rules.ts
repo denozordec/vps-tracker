@@ -1,6 +1,6 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { getCurrentSpaceId, getDb, schema } from '@cfdm/db'
-import { balanceLedgerRepository } from '@cfdm/db/repositories/balance-ledger'
+import { planningEstimates } from '../planning.js'
 import { calendarDaysBetween, localDateKey, paidUntilDates, paidUntilForecast } from '@cfdm/shared/utils/paid-until'
 import type { RatesData } from '@cfdm/shared/utils/billing'
 import type { NotificationPayload } from './types.js'
@@ -22,7 +22,7 @@ export function paymentExpirySnapshot(now: Date) {
   const vpsList = db
     .select()
     .from(schema.vps)
-    .where(and(eq(schema.vps.spaceId, spaceId), eq(schema.vps.status, 'active')))
+    .where(eq(schema.vps.spaceId, spaceId))
     .orderBy(desc(schema.vps.createdAt))
     .all()
   const providerAccounts = db
@@ -30,20 +30,18 @@ export function paymentExpirySnapshot(now: Date) {
     .from(schema.providerAccounts)
     .where(eq(schema.providerAccounts.spaceId, spaceId))
     .all()
-  const balanceLedger = providerAccounts.some((a) => a.balanceApi == null)
-    ? balanceLedgerRepository.totalsByAccount(now) : []
   const providers = db.select().from(schema.providers).where(eq(schema.providers.spaceId, spaceId)).all()
   const settings = db.select({ baseCurrency: schema.settings.baseCurrency })
     .from(schema.settings).where(eq(schema.settings.spaceId, spaceId)).all()
-  const context = { vps: vpsList, providers, providerAccounts, balanceLedger, settings, now }
-  return { ...context, ...paidUntilForecast(context) }
+  const context = { vps: vpsList, providers, providerAccounts, balanceLedger: [], settings, now }
+  return { ...context, ...paidUntilForecast({ ...context, estimates: planningEstimates(context, null, now) }) }
 }
 
 export function buildPaymentExpiryNotification(
   now = new Date(), rates: RatesData | null = null, snapshot = paymentExpirySnapshot(now),
 ): NotificationPayload | null {
   const providerNames = new Map(snapshot.providers.map((p) => [p.id, p.name]))
-  const dates = rates ? paidUntilDates({ ...snapshot, rates }) : snapshot.dates
+  const dates = rates ? paidUntilDates({ ...snapshot, rates, estimates: planningEstimates(snapshot, rates, now) }) : snapshot.dates
 
   const upcoming: { vps: VpsRow; paidUntil: Date; provider: string }[] = []
   for (const vps of snapshot.vps) {
