@@ -103,7 +103,9 @@ export interface Payment {
 
 export interface BalanceLedgerRow {
   id: string
+  type: string
   providerAccountId: string
+  vpsId?: string | null
   direction: LedgerDirection
   amount: number
   currency?: string

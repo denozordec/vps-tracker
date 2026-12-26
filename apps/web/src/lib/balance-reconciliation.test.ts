@@ -24,7 +24,7 @@ function reconcile(account: Partial<ProviderAccount>, currencies: string[] = ['U
     providerAccounts: [{ id: 'a', providerId: 'p', name: 'Тест', balance_currency: 'USD', ...account }],
     balanceLedger: currencies.map((currency, index) => ({
       id: String(index), providerAccountId: 'a', date: index ? '2026-01-01' : '2024-01-01',
-      amount: index ? 100 : 480, direction: index ? 'debit' : 'credit', currency,
+      amount: index ? 100 : 480, type: 'manual', direction: index ? 'debit' : 'credit', currency,
     })),
   })[0]!
 }

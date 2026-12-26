@@ -39,7 +39,7 @@ it('сохраняет встречное движение при нулевой
 it('сводит все разрезы с отчётом и не относит списание без VPS к конкретному проекту', async () => {
   const data = await fixture()
   const { date, currency, providerAccountId } = data.payments[3]
-  data.balanceLedger = [{ date, currency, providerAccountId, amount: 25, direction: 'debit', id: 'journal' }]
+  data.balanceLedger = [{ date, currency, providerAccountId, amount: 25, type: 'manual', direction: 'debit', id: 'journal' }]
   data.payments.push({ date, currency, providerAccountId, amount: 500, type: 'topup', id: 'deposit' })
   const source = report(data)
   for (const by of ['provider', 'project', 'vps'] as const) {
@@ -78,7 +78,7 @@ it('отдельно учитывает копейку от округления
 
 it('открывает список операций обеих выборок и конкретную запись журнала', async () => {
   const data = await fixture()
-  data.balanceLedger = [{ date: '2026-03-01', amount: 10, id: 'debit-xyz', providerAccountId: data.vps[0].providerAccountId, direction: 'debit' }]
+  data.balanceLedger = [{ date: '2026-03-01', amount: 10, id: 'debit-xyz', providerAccountId: data.vps[0].providerAccountId, type: 'manual', direction: 'debit' }]
   const node = document.createElement('div')
   const root = createRoot(node)
   try {

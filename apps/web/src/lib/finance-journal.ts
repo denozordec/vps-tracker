@@ -104,7 +104,8 @@ export function journalExport(rows: Entry[], data: DataSnapshot, money: Money) {
       ID: row.id, Дата: row.date, Операция: operation(row),
       Хостер: (account && money.providerById.get(account.providerId)?.name) || '',
       Аккаунт: account?.name || row.providerAccountId, 'ID аккаунта': row.providerAccountId,
-      ...('type' in row ? { 'Внешний ID': row.externalId ?? '', VPS: server?.dns || server?.ip || '', IP: server?.ip ?? '', Проект: server?.project ?? '' } : {}),
+      'Внешний ID': 'direction' in row ? '' : row.externalId ?? '',
+      VPS: server?.dns || server?.ip || '', IP: server?.ip ?? '', Проект: server?.project ?? '',
       Сумма: sign * row.amount, Валюта: money.transactionCurrency(row),
       ['Сумма в ' + base]: Number.isFinite(value) ? sign * roundMoney(value) : '', Заметка: row.note || '',
     }

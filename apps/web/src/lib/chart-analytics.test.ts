@@ -71,7 +71,7 @@ describe('chart-analytics', () => {
     const row = { id: '1', date: '2026-03-01', providerAccountId: 'a', currency: 'EUR', amount: 0.1 }
     expect(transactionValue({ ...row, type: 'topup', currency: '' })).toBe(9.5)
     const result = aggregateDashboardExpensesByMonthYear(
-      [{ ...row, type: 'direct_vps_payment' }], [{ ...row, direction: 'debit' }], [], providers, 2026, settings, null, transactionValue,
+      [{ ...row, type: 'direct_vps_payment' }], [{ ...row, type: 'manual', direction: 'debit' }], [], providers, 2026, settings, null, transactionValue,
     )
     expect(result.rows[2]?.amount).toBe(19)
   })

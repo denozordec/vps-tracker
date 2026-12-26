@@ -84,7 +84,7 @@ for (const account of accounts) {
   const machines = vps.filter(v => v.providerAccountId === account.id)
   const daily = machines.reduce((total, v) => total + (v.dailyRate ?? 0), 0)
   const opening = account.balanceApi! + (account.id === 'a4' ? 800 : 0)
-  balanceLedger.push({ id: 'opening-' + account.id, providerAccountId, date: day(-185), currency,
+  balanceLedger.push({ id: 'opening-' + account.id, type: 'manual', providerAccountId, date: day(-185), currency,
     amount: opening, direction: 'credit', note: 'Начальный остаток' })
   for (let month = 0; month < 6; month++) {
     for (const v of machines) {
@@ -98,8 +98,8 @@ for (const account of accounts) {
     const credit = { id: 'credit-' + month, date: day(0, month + 1), providerAccountId, currency,
       amount: daily * 30, note: 'Пополнение на 30 дней' }
     payments.push({ ...credit, type: 'provider_balance_topup' })
-    balanceLedger.push({ ...credit, direction: 'credit' },
-      { ...credit, id: 'debit-' + month, date: day(0, month), direction: 'debit', note: 'Суточные списания за период' })
+    balanceLedger.push({ ...credit, type: 'manual', direction: 'credit' },
+      { ...credit, type: 'manual', id: 'debit-' + month, date: day(0, month), direction: 'debit', note: 'Суточные списания за период' })
   }
 }
 payments.sort((a, b) => b.date.localeCompare(a.date))

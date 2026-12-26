@@ -61,17 +61,22 @@ export function financeReport(
   const findProject = projectLookup(snapshot?.serverProjects ?? [])
   const payments = snapshot?.payments ?? []
   // Общий ID связывает зеркальные записи. Совпадения даты и суммы для этого недостаточно.
-  const linked = new Set(payments.map(operationKey))
-  const ledger = projectOnly ? [] : snapshot?.balanceLedger.filter(row => !linked.has(operationKey(row))) ?? []
+  const rows = new Map<string, Operation>(payments.map(row => [operationKey(row), row]))
+  for (const row of snapshot?.balanceLedger ?? []) {
+    const key = operationKey(row)
+    const payment = rows.get(key)
+    if (!payment) rows.set(key, row)
+    else if (!payment.vpsId && row.vpsId) rows.set(key, { ...payment, vpsId: row.vpsId })
+  }
   const length = period === 'all' ? 12 : parseInt(period, 10)
   const start = startOfMonth(subMonths(today, length - 1))
   const priorStart = subMonths(start, length)
   const priorEnd = subMonths(today, length)
   const entries: ReportEntry[] = []
-  for (const row of [...payments, ...ledger]) {
+  for (const row of rows.values()) {
     const date = calendarDate(row.date)
     if (!date || date > today || (period !== 'all' && date < priorStart)) continue
-    const server = 'vpsId' in row && row.vpsId ? servers.get(row.vpsId) : undefined
+    const server = row.vpsId ? servers.get(row.vpsId) : undefined
     if (projectOnly && !server) continue
     const project = server && findProject(server)
     const account = money.accounts.get(row.providerAccountId)
@@ -98,7 +103,7 @@ export function financeReport(
   })
   return {
     current, previous, change, trend, operations,
-    payments: operations.map(entry => entry.row).filter((row): row is Payment => 'type' in row),
+    payments: operations.map(entry => entry.row).filter((row): row is Payment => !('direction' in row)),
     projects: breakdown(current.expenses, 'project'),
     providers: breakdown(current.expenses, 'provider'),
     types: current.expenses.map(({ row, value }) => ({
