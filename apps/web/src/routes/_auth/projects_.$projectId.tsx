@@ -78,8 +78,8 @@ function ProjectDetailPage() {
   const queryClient = useQueryClient()
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings?.[0]
-  const dates = useMemo(() => snapshot && paidUntilDates(snapshot), [snapshot])
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const dates = useMemo(() => snapshot && paidUntilDates({ ...snapshot, rates: ratesData }), [snapshot, ratesData])
   const [editOpen, setEditOpen] = useState(false)
 
   const project = snapshot ? findProject(snapshot, projectId) : undefined

@@ -52,6 +52,17 @@ describe('Финансовые журналы', () => {
     expect(result.sums.direct).toBe(25)
     expect(journalExport(result.rows, data, money)[1]).toMatchObject({ 'Сумма в RUB': '' })
   })
+  it('сохраняет валюту истории и привязку VPS в журнале после обновления валюты остатка', () => {
+    const account = data.providerAccounts.find(a => a.id === server.providerAccountId)!
+    const changed = { ...data, providerAccounts: [{ ...account, currency: 'RUB', balanceCurrency: 'USD' }] }
+    const amounts = transactionAmounts(changed, null)
+    const row = { ...entry, type: 'manual', direction: 'debit' as const, currency: '' }
+    const result = journalSelection([row], changed, amounts, { currency: 'RUB', vps: server.id }, '')
+    expect(result.total).toBe(-25)
+    expect(journalExport(result.rows, changed, amounts)).toMatchObject([
+      { Валюта: 'RUB', Сумма: -25, 'Внешний ID': '', IP: server.ip, Проект: server.project },
+    ])
+  })
   it('защищает выгрузку от формул и сохраняет отрицательные числа и кавычки', () => {
     const csv = financeCsv([{ ID: '01', Сумма: -10, Поле: ' =1+1', Текст: 'про "ввод";\nплатежа' }])
     expect(csv.startsWith('\uFEFF')).toBe(true)

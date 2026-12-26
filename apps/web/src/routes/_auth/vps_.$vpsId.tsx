@@ -30,7 +30,7 @@ function VpsDetailPage() {
   const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const { data: rates = null } = useQuery(ratesQueryOptions(snapshot?.settings[0]?.ratesUrl))
   const vps = snapshot?.vps.find(v => v.id === vpsId)
-  const detail = useMemo(() => vps && snapshot && vpsDetails(vps, snapshot), [vps, snapshot])
+  const detail = useMemo(() => vps && snapshot && vpsDetails(vps, snapshot, rates), [vps, snapshot, rates])
   const name = vps?.dns || vps?.ip || 'VPS'
   usePageCrumb(vps ? vps.ip || name : null)
 

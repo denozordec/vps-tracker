@@ -30,7 +30,7 @@ export function buildRenewalSchedule(
   data: DataSnapshot, rates: RatesData | null, today: Date, horizon: number, filters: RenewalFilters = {},
 ) {
   // Срок суточных VPS зависит от расхода всего аккаунта, включая другие проекты.
-  const dates = paidUntilDates({ ...data, now: today })
+  const dates = paidUntilDates({ ...data, rates, now: today })
   const providers = providerByIdMap(data.providers)
   const accounts = new Map(data.providerAccounts.map(a => [a.id, a.name]))
   const projectFor = projectLookup(data.serverProjects ?? [])

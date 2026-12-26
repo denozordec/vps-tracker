@@ -2,17 +2,18 @@ import type { FastifyPluginAsync } from 'fastify'
 import { existsSync } from 'node:fs'
 import {
   getDbPath,
+  InvalidDatabaseBackupError,
   readDatabaseFileBuffer,
   reloadDatabaseFromBuffer,
 } from '@cfdm/db'
 import { spacesRepository } from '@cfdm/db/repositories/spaces'
 
-import { importJsonSnapshot, type BackupPayload } from '../services/backup-import.js'
+import { importJsonSnapshot } from '../services/backup-import.js'
 import {
   FULL_BACKUP_VERSION,
   getFullBackupSnapshot,
   importFullBackup,
-  type FullBackupPayload,
+  InvalidBackupError,
 } from '../services/backup-full.js'
 import { restartScheduler } from '../services/scheduler.js'
 import { requireGlobalAdmin } from '../plugins/space.js'
@@ -49,12 +50,18 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
     return reply.send(JSON.stringify(snapshot, null, 2))
   })
 
-  app.get('/api/backup/database', async (_req, reply) => {
+  app.get('/api/backup/database', async (req, reply) => {
     const dbPath = getDbPath()
     if (!existsSync(dbPath)) {
       return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Файл базы не найден' } })
     }
-    const buf = readDatabaseFileBuffer()
+    let buf: Buffer
+    try {
+      buf = readDatabaseFileBuffer()
+    } catch (err) {
+      req.log.error(err)
+      return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Не удалось создать копию базы' } })
+    }
     reply.header('Content-Type', 'application/octet-stream')
     reply.header('Content-Disposition', 'attachment; filename="vps-tracker.db"')
     return reply.send(buf)
@@ -65,23 +72,29 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
     { bodyLimit },
     async (req, reply) => {
       const payload = req.body
-      if (!payload || typeof payload !== 'object') {
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Неверное тело запроса' } })
       }
       try {
-        const data = payload as FullBackupPayload
-        if (data.tables && typeof data.tables === 'object') {
-          importFullBackup(data)
+        const data = payload as Record<string, unknown>
+        if (data.backupVersion === FULL_BACKUP_VERSION) {
+          importFullBackup(data.tables)
+        } else if ((data.backupVersion === 1 || data.backupVersion === undefined) && !('tables' in data)) {
+          importJsonSnapshot(data)
         } else {
-          importJsonSnapshot(payload as BackupPayload)
+          throw new InvalidBackupError('Неподдерживаемая версия резервной копии')
         }
-        void FULL_BACKUP_VERSION
         spacesRepository.getMain()
         restartScheduler()
         return { ok: true }
       } catch (err) {
+        if (err instanceof InvalidBackupError || (err instanceof Error && 'code' in err
+          && String(err.code).startsWith('SQLITE_CONSTRAINT'))) {
+          const message = err instanceof InvalidBackupError ? err.message : 'Нарушена целостность данных копии'
+          return reply.code(400).send({ error: { code: 'VALIDATION', message } })
+        }
         req.log.error(err)
-        const message = err instanceof Error ? err.message : 'Импорт не удался'
+        const message = 'Импорт не удался'
         return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message } })
       }
     },
@@ -101,9 +114,11 @@ export const backupRoutes: FastifyPluginAsync = async (app) => {
         restartScheduler()
         return { ok: true }
       } catch (err) {
+        if (err instanceof InvalidDatabaseBackupError) {
+          return reply.code(400).send({ error: { code: 'VALIDATION', message: err.message } })
+        }
         req.log.error(err)
-        const message = err instanceof Error ? err.message : 'Восстановление не удалось'
-        return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message } })
+        return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Восстановление не удалось' } })
       }
     },
   )

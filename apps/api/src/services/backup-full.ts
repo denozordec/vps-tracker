@@ -1,4 +1,4 @@
-import { getDb, getSqlite, schema } from '@cfdm/db'
+import { getDb, getSqlite, MAIN_SPACE_ID, schema } from '@cfdm/db'
 import {
   spacesRepository,
   vpsGrantsRepository,
@@ -34,34 +34,20 @@ const TABLE_ORDER_INSERT = [...TABLE_ORDER_DELETE].reverse()
 
 export const FULL_BACKUP_VERSION = 2
 
-export type FullBackupPayload = {
-  backupVersion?: number
-  exportedAt?: string
-  tables?: Record<string, Record<string, unknown>[]>
-  /** Legacy v1 fields — ignored when tables present */
-  [key: string]: unknown
-}
+type BackupTables = Record<typeof TABLE_ORDER_DELETE[number], Record<string, unknown>[]>
 
-function selectAll(table: string): Record<string, unknown>[] {
-  const sqlite = getSqlite()
-  try {
-    return sqlite.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]
-  } catch {
-    return []
-  }
-}
+export class InvalidBackupError extends Error {}
 
 /** Full multi-space dump for backup export. */
-export function getFullBackupSnapshot(): FullBackupPayload {
-  const tables: Record<string, Record<string, unknown>[]> = {}
-  for (const table of TABLE_ORDER_INSERT) {
-    tables[table] = selectAll(table)
-  }
-  return {
-    backupVersion: FULL_BACKUP_VERSION,
-    exportedAt: new Date().toISOString(),
-    tables,
-  }
+export function getFullBackupSnapshot() {
+  const sqlite = getSqlite()
+  return sqlite.transaction(() => {
+    const tables = {} as BackupTables
+    for (const table of TABLE_ORDER_INSERT) {
+      tables[table] = sqlite.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]
+    }
+    return { backupVersion: FULL_BACKUP_VERSION, exportedAt: new Date().toISOString(), tables }
+  })()
 }
 
 function quoteIdent(name: string): string {
@@ -82,43 +68,44 @@ function insertRows(table: string, rows: Record<string, unknown>[]): void {
   }
 }
 
-/**
- * Full overwrite import (v2 tables dump).
- * Falls back to legacy importJsonSnapshot when `tables` missing.
- */
-export function importFullBackup(data: FullBackupPayload): void {
-  const tables = data.tables
-  if (!tables || typeof tables !== 'object') {
-    throw new Error('FULL_BACKUP_REQUIRED')
+function validateTables(tables: unknown): asserts tables is BackupTables {
+  if (!tables || typeof tables !== 'object' || Array.isArray(tables)
+    || Object.keys(tables).length !== TABLE_ORDER_INSERT.length) {
+    throw new InvalidBackupError('Неполный или неизвестный набор таблиц')
   }
-
   const sqlite = getSqlite()
-  sqlite.exec('BEGIN')
-  try {
-    sqlite.pragma('foreign_keys = OFF')
-    for (const table of TABLE_ORDER_DELETE) {
-      try {
-        sqlite.exec(`DELETE FROM ${table}`)
-      } catch {
-        /* missing table */
+  for (const table of TABLE_ORDER_INSERT) {
+    const rows = (tables as Record<string, unknown>)[table]
+    if (!Array.isArray(rows)) throw new InvalidBackupError(`Ожидался массив строк ${table}`)
+    const columns = sqlite.pragma(`table_info(${table})`) as {
+      name: string; pk: number; notnull: number; type: string
+    }[]
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).length !== columns.length) {
+        throw new InvalidBackupError(`Неверная структура строки ${table}`)
+      }
+      for (const { name, pk, notnull, type } of columns) {
+        const value = row[name]
+        if (value === null && !pk && !notnull) continue
+        if (type === 'TEXT' ? typeof value !== 'string' || (pk && !value.trim()) : !Number.isFinite(value)) {
+          throw new InvalidBackupError(`Неверное значение ${table}.${name}`)
+        }
       }
     }
-
-    for (const table of TABLE_ORDER_INSERT) {
-      const rows = Array.isArray(tables[table]) ? tables[table]! : []
-      insertRows(table, rows)
-    }
-
-    sqlite.pragma('foreign_keys = ON')
-    sqlite.exec('COMMIT')
-  } catch (err) {
-    sqlite.exec('ROLLBACK')
-    sqlite.pragma('foreign_keys = ON')
-    throw err
   }
+  if (!(tables as BackupTables).spaces.some(row => row.id === MAIN_SPACE_ID && !row.deletedAt)) {
+    throw new InvalidBackupError('В копии нет основного пространства')
+  }
+}
 
-  // Ensure main space exists after import
-  spacesRepository.getMain()
+export function importFullBackup(tables: unknown): void {
+  validateTables(tables)
+  const sqlite = getSqlite()
+  sqlite.transaction(() => {
+    for (const table of TABLE_ORDER_DELETE) sqlite.exec(`DELETE FROM ${table}`)
+    for (const table of TABLE_ORDER_INSERT) insertRows(table, tables[table])
+  })()
 }
 
 export function listAllSpaceMembers(): typeof schema.spaceMembers.$inferSelect[] {

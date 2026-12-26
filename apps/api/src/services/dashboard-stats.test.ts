@@ -3,6 +3,7 @@ import { closeDb, getSqlite, runWithSpace } from '@cfdm/db'
 import { resetTestDb, seedTestProvider, seedTestProviderAccount } from '@cfdm/db/test-setup'
 import { getSnapshot } from '@cfdm/db/repositories/snapshot'
 import { ledgerBalances } from '@cfdm/shared/utils/paid-until'
+import { dashboardTotals } from '@cfdm/shared/utils/billing'
 import { computeInventoryHealth } from '@cfdm/shared/utils/inventory-health'
 import { buildPaymentExpiryNotification } from './notifications/rules.js'
 
@@ -47,6 +48,29 @@ describe('computeMinRunwayDays', () => {
       { providerAccountId: 'acc-1', direction: 'credit', amount: 0.3, currency: 'RUB' },
       { providerAccountId: 'acc-1', direction: 'credit', amount: 100, currency: 'USD' },
     ] }, now)).toBe(3)
+  })
+
+  it('различает валюту остатка API, тарифа и журнала при расчёте срока', () => {
+    const account = { id: 'a', providerId: 'p', currency: 'RUB', balance_api: 10, balance_currency: ' $ ' }
+    const server = { id: 'v', providerAccountId: 'a', status: 'active', currency: 'RUB', tariffType: 'daily', dailyRate: 5 }
+    const ctx = {
+      providers: [{ id: 'p', baseCurrency: 'EUR' }], providerAccounts: [account], settings: [{ baseCurrency: 'RUB' }],
+      balanceLedger: [{ providerAccountId: 'a', direction: 'credit', amount: 25, currency: 'RUB' }],
+    }
+    expect(dashboardTotals({ ...ctx, vps: [server] }, null).totalBalanceApi).toBeNull()
+    expect(computeInventoryHealth({ ...ctx, vps: [server], now })).toEqual([])
+    expect(computeMinRunwayDays([server], ctx, now)).toBeNull()
+    expect(computeMinRunwayDays([{ ...server, paidUntil: '2026-07-26' }], ctx, now)).toBe(6)
+    expect(computeMinRunwayDays([{ ...server, currency: 'USD' }], ctx, now)).toBe(2)
+    const rates = { base: 'USD', rates: { RUB: 90 } }
+    expect(dashboardTotals({ ...ctx, vps: [server] }, rates).totalBalanceApi).toBe(900)
+    expect(computeMinRunwayDays([server], { ...ctx, rates }, now)).toBe(180)
+    const second = { ...server, id: 'other', currency: 'USD', dailyRate: 0.5 }
+    expect(computeMinRunwayDays([server, second], { ...ctx, rates }, now)).toBe(18)
+    expect(computeMinRunwayDays([server, second], ctx, now)).toBeNull()
+    expect(computeMinRunwayDays([server], {
+      ...ctx, providerAccounts: [{ ...account, balance_api: null }],
+    }, now)).toBe(5)
   })
 
   it('не выводит срок предоплаты из остатка без даты продления', () => {
@@ -215,6 +239,28 @@ describe('dashboard totals', () => {
     `)
     expect(computeDashboardStats()).toMatchObject({ failedNotificationCount: 25, monitoredVpsCount: 1, downVpsCount: 1 })
     expect(runWithSpace('other', () => computeDashboardStats().failedNotificationCount)).toBe(0)
+  })
+
+  it('использует валюту хостера и его курс для остатка, срока и уведомления', () => {
+    const db = getSqlite()
+    db.exec(`
+      UPDATE settings SET baseCurrency='RUB';
+      UPDATE providers SET usdRate='90';
+      UPDATE provider_accounts SET currency='RUB', balance_currency='USD', balance_api=10;
+      INSERT INTO vps(id,providerId,providerAccountId,status,currency,tariffType,dailyRate)
+        VALUES ('v','prov-1','acc-1','active','RUB','daily',5);
+    `)
+    expect(computeDashboardStats()).toMatchObject({ totalBalanceApi: 900, minRunwayDays: 180 })
+    expect(buildPaymentExpiryNotification()).toBeNull()
+    db.exec('UPDATE provider_accounts SET balance_api=0.25')
+    expect(computeDashboardStats()).toMatchObject({ totalBalanceApi: 22.5, minRunwayDays: 4 })
+    expect(buildPaymentExpiryNotification()?.data).toEqual({ count: 1, vpsIds: ['v'] })
+    db.exec('UPDATE providers SET usdRate=NULL')
+    expect(computeDashboardStats()).toMatchObject({ totalBalanceApi: null, minRunwayDays: null })
+    expect(buildPaymentExpiryNotification()).toBeNull()
+    db.exec("UPDATE provider_accounts SET balance_currency='RUB', balance_api=10")
+    expect(computeDashboardStats()).toMatchObject({ totalBalanceApi: 10, minRunwayDays: 2 })
+    expect(buildPaymentExpiryNotification()?.data).toEqual({ count: 1, vpsIds: ['v'] })
   })
 
   it('включает весь седьмой календарный день в уведомления', () => {

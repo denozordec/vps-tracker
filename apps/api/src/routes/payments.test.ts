@@ -31,6 +31,23 @@ describe('payments / balance-ledger without VPS', () => {
     expect(put.statusCode).toBe(200)
   })
 
+  it('запись прямой оплаты не меняет срок предоплаты VPS', async () => {
+    const server = await app.inject({
+      method: 'POST', url: '/api/vps',
+      payload: { ip: '192.0.2.9', tariffType: 'monthly', monthlyRate: 300, paidUntil: '2026-03-16' },
+    })
+    expect(server.statusCode).toBe(201)
+    const vpsId = server.json().id
+    const payment = await app.inject({
+      method: 'POST', url: '/api/payments',
+      payload: { type: 'direct_vps_payment', date: '2026-03-15', vpsId, amount: 300, currency: 'RUB' },
+    })
+    expect(payment.statusCode).toBe(201)
+    const data = (await app.inject({ url: '/api/data' })).json()
+    expect(data.vps).toMatchObject([{ id: vpsId, paidUntil: '2026-03-16' }])
+    expect(data.payments).toMatchObject([{ vpsId, amount: 300 }])
+  })
+
   it('POST /api/balance-ledger stores empty refs as null', async () => {
     const res = await app.inject({
       method: 'POST',

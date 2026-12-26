@@ -94,6 +94,7 @@ export function ProjectBudgets({ projects, currency, spaceId }: {
     const key = budgetKey(spaceId, currency, project.id)
     const stored = readBudget(key)
     return { ...stored, ...budgetRow(project, stored.budget), key }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- revision invalidates the cached localStorage values after saving.
   }), [projects, spaceId, currency, revision])
   const selected = rows.find(row => row.key === editing)
   const money = (value: number) => formatCurrency(value, currency)

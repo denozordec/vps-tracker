@@ -1,7 +1,8 @@
 import Database from 'better-sqlite3'
+import { getTableColumns, getTableName, isTable } from 'drizzle-orm'
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import * as schema from './schema/index.js'
 import { ensureRuntimeSchema } from './runtime-migrate.js'
 
@@ -26,13 +27,18 @@ export function getDb(): Db {
 
 function openDatabase(): void {
   const dbPath = getDbPath()
-  const dir = dirname(dbPath)
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-  _sqlite = new Database(dbPath)
-  _sqlite.pragma('journal_mode = WAL')
-  _sqlite.pragma('foreign_keys = ON')
-  _db = drizzle(_sqlite, { schema })
-  ensureRuntimeSchema(_sqlite)
+  mkdirSync(dirname(dbPath), { recursive: true })
+  const sqlite = new Database(dbPath)
+  try {
+    sqlite.pragma('journal_mode = WAL')
+    sqlite.pragma('foreign_keys = ON')
+    ensureRuntimeSchema(sqlite)
+    _db = drizzle(sqlite, { schema })
+    _sqlite = sqlite
+  } catch (error) {
+    sqlite.close()
+    throw error
+  }
 }
 
 export function getSqlite(): Database.Database {
@@ -48,41 +54,94 @@ export function closeDb(): void {
   }
 }
 
-function removeSidecarFiles(dbPath: string): void {
-  for (const suffix of ['-wal', '-shm'] as const) {
-    const side = `${dbPath}${suffix}`
-    if (existsSync(side)) unlinkSync(side)
+/** VACUUM INTO включает подтверждённые записи WAL даже при активном читателе. */
+export function readDatabaseFileBuffer(): Buffer {
+  const sqlite = getSqlite()
+  const dir = mkdtempSync(join(dirname(getDbPath()), '.backup-'))
+  try {
+    const path = join(dir, 'snapshot.db')
+    sqlite.prepare('VACUUM INTO ?').run(path)
+    return readFileSync(path)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 
-/**
- * Согласованный снимок файла БД: checkpoint WAL → чтение основного файла.
- * Без checkpoint экспорт может быть неполным (данные только в *-wal).
- */
-export function readDatabaseFileBuffer(): Buffer {
-  const sqlite = getSqlite()
-  sqlite.pragma('wal_checkpoint(TRUNCATE)')
-  return readFileSync(getDbPath())
+export class InvalidDatabaseBackupError extends Error {
+  constructor(cause?: unknown) {
+    super('Файл SQLite повреждён или несовместим с VPS Tracker', { cause })
+  }
+}
+
+function prepareBackup(path: string): void {
+  const sqlite = new Database(path, { fileMustExist: true })
+  try {
+    sqlite.pragma('trusted_schema = OFF')
+    if (sqlite.pragma('integrity_check', { simple: true }) !== 'ok') throw new InvalidDatabaseBackupError()
+    // Проверяем до миграций, иначе bootstrap превратит чужую БД в пустую базу трекера.
+    const tables = sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").pluck().all()
+    if (!['providers', 'provider_accounts', 'vps', 'settings'].every((name) => tables.includes(name))) {
+      throw new InvalidDatabaseBackupError()
+    }
+    sqlite.pragma('journal_mode = DELETE')
+    sqlite.pragma('foreign_keys = ON')
+    ensureRuntimeSchema(sqlite)
+    const columns = sqlite.prepare('SELECT name FROM pragma_table_info(?)').pluck()
+    for (const table of Object.values(schema)) {
+      if (!isTable(table)) continue
+      const actual = new Set(columns.all(getTableName(table)))
+      if (Object.values(getTableColumns(table)).some((column) => !actual.has(column.name))) {
+        throw new InvalidDatabaseBackupError()
+      }
+    }
+    if (sqlite.prepare('PRAGMA foreign_key_check').get()) throw new InvalidDatabaseBackupError()
+  } catch (error) {
+    if (error instanceof Database.SqliteError && /^SQLITE_(ERROR|CORRUPT|NOTADB|CONSTRAINT|MISMATCH)/.test(error.code)) {
+      throw new InvalidDatabaseBackupError(error)
+    }
+    throw error
+  } finally {
+    sqlite.close()
+  }
 }
 
 /** Заменить файл SQLite и переоткрыть соединение. */
 export function reloadDatabaseFromBuffer(buffer: Buffer): void {
-  if (!Buffer.isBuffer(buffer) || buffer.length < SQLITE_HEADER.length) {
-    throw new Error('Файл не похож на SQLite базу')
-  }
-  if (!buffer.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER)) {
-    throw new Error('Файл не похож на SQLite базу (неверный заголовок)')
+  if (!Buffer.isBuffer(buffer) || !buffer.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER)) {
+    throw new InvalidDatabaseBackupError()
   }
 
   const dbPath = getDbPath()
-  const dir = dirname(dbPath)
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  const dir = mkdtempSync(join(dirname(dbPath), '.restore-'))
+  const candidate = join(dir, 'candidate.db')
+  const previous = join(dir, 'previous.db')
+  let rollbackPending = false
+  try {
+    writeFileSync(candidate, buffer, { mode: 0o600 })
+    prepareBackup(candidate)
 
-  closeDb()
-  // Старые WAL/SHM от предыдущей БД ломают открытие нового файла
-  removeSidecarFiles(dbPath)
-  writeFileSync(dbPath, buffer)
-  openDatabase()
+    // SQLite сама переносит WAL в основной файл и отказывает при занятой БД.
+    const current = getSqlite()
+    if (current.inTransaction || current.pragma('journal_mode = DELETE', { simple: true }) !== 'delete') {
+      throw new Error('База SQLite занята')
+    }
+    closeDb()
+    copyFileSync(dbPath, previous)
+    renameSync(candidate, dbPath)
+    rollbackPending = true
+    try {
+      openDatabase()
+    } catch (error) {
+      renameSync(previous, dbPath)
+      rollbackPending = false
+      openDatabase()
+      throw error
+    }
+    rollbackPending = false
+  } finally {
+    // При сбое самого отката оставляем прежний файл для восстановления.
+    if (!rollbackPending) rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 export { schema }

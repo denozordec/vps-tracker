@@ -2,6 +2,7 @@ import {
   cloneElement,
   isValidElement,
   useState,
+  useMemo,
   useEffect,
   type ReactElement,
   type ReactNode,
@@ -484,7 +485,7 @@ export function FrameDataGrid<TData extends object>({
     enableHiding: enableColumnVisibility,
   })
 
-  const selected = Object.keys(internalSelection).filter(key => internalSelection[key])
+  const selected = useMemo(() => Object.keys(internalSelection).filter(key => internalSelection[key]), [internalSelection])
   const selectedCount = selected.length && rowId
     ? data.reduce((count, row, i) => count + Number(!!internalSelection[rowId(row, i)]), 0)
     : selected.length
@@ -494,7 +495,7 @@ export function FrameDataGrid<TData extends object>({
       const visible = new Set(data.map(rowId))
       setInternalSelection(Object.fromEntries(selected.filter(id => visible.has(id)).map(id => [id, true])))
     }
-  }, [selectedCount, selected.length, data, rowId])
+  }, [selectedCount, selected, data, rowId])
 
   const view = enableColumnVisibility && columnVisibilityTrigger !== false ? (
     <InventoryView compact={compact} onCompact={setCompact}

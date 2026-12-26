@@ -6,8 +6,9 @@ function tryBillmgrUrl(raw: unknown): string {
   return t.replace(/\/+$/, '')
 }
 
-export function consolidateProviderApiFromAccounts(sqlite: Database.Database): void {
-  const provRows = sqlite.prepare('SELECT id, apiType, apiBaseUrl FROM providers').all() as {
+export function consolidateProviderApiFromAccounts(sqlite: Database.Database, spaceId?: string): void {
+  const provRows = sqlite.prepare('SELECT id, apiType, apiBaseUrl FROM providers' +
+    (spaceId ? ' WHERE spaceId = ?' : '')).all(spaceId ? [spaceId] : []) as {
     id: string
     apiType: string | null
     apiBaseUrl: string | null
@@ -49,8 +50,9 @@ export function consolidateProviderApiFromAccounts(sqlite: Database.Database): v
   }
 }
 
-export function heuristicBillmanagerProviderApi(sqlite: Database.Database): void {
-  const provRows = sqlite.prepare('SELECT id, website, apiType, apiBaseUrl FROM providers').all() as {
+export function heuristicBillmanagerProviderApi(sqlite: Database.Database, spaceId?: string): void {
+  const provRows = sqlite.prepare('SELECT id, website, apiType, apiBaseUrl FROM providers' +
+    (spaceId ? ' WHERE spaceId = ?' : '')).all(spaceId ? [spaceId] : []) as {
     id: string
     website: string | null
     apiType: string | null
@@ -77,7 +79,7 @@ export function heuristicBillmanagerProviderApi(sqlite: Database.Database): void
   }
 }
 
-export function consolidateAllProviderApiSources(sqlite: Database.Database): void {
-  consolidateProviderApiFromAccounts(sqlite)
-  heuristicBillmanagerProviderApi(sqlite)
+export function consolidateAllProviderApiSources(sqlite: Database.Database, spaceId?: string): void {
+  consolidateProviderApiFromAccounts(sqlite, spaceId)
+  heuristicBillmanagerProviderApi(sqlite, spaceId)
 }

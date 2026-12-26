@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { ReportComparison, ReportPie } from '@/components/domain/charts'
+import { MonthlyTrendChart, PaymentsPieChart, ReportComparison, ReportPie } from '@/components/domain/charts'
 import { snapshotFixture } from '@/test/snapshot'
 import type { DataSnapshot, Payment } from '@/types/entities'
 import { transactionAmounts } from './chart-analytics'
@@ -40,10 +40,10 @@ it('сравнивает равные части календарных пери
 it('считает зеркальные записи один раз, отделяет пополнения и не приписывает списания аккаунта проекту', async () => {
   const { data, payment } = await fixture()
   const { providerAccountId, date, currency, amount } = payment
-  const debit = { providerAccountId, date, currency, amount, id: 'charge', direction: 'debit' as const }
-  data.payments.push({ ...payment, id: debit.id, type: 'daily_debit' },
+  const debit = { providerAccountId, date, currency, amount, id: 'charge', type: 'manual', direction: 'debit' as const }
+  data.payments.push({ ...payment, id: debit.id, type: 'daily_debit', vpsId: null },
     { ...payment, id: 'deposit', type: 'topup', vpsId: null, amount: 100 })
-  data.balanceLedger = [debit, { ...debit, id: 'deposit', amount: 100, direction: 'credit' }, { ...debit, id: 'separate' }]
+  data.balanceLedger = [{ ...debit, vpsId: payment.vpsId }, { ...debit, id: 'deposit', amount: 100, direction: 'credit' }, { ...debit, id: 'separate' }]
   const money = transactionAmounts(data, null)
   const report = financeReport(data, money, data.vps, false, '3m', today)
   expect(report.current.total).toBe(30)
@@ -58,6 +58,56 @@ it('считает зеркальные записи один раз, отдел
   const selected = financeReport(data, money, [data.vps[0]], true, '3m', today)
   expect(selected.current.total).toBe(20)
   expect(selected.operations).toHaveLength(2)
+  expect(selected.payments).toMatchObject([{ id: payment.id }, { id: debit.id, vpsId: payment.vpsId }])
+  expect(data.payments[1].vpsId).toBeNull()
+})
+
+it('включает в проект и CSV только движения его VPS, сохраняя разбивку по проектам', async () => {
+  const { data, payment } = await fixture()
+  const first = data.vps[0]
+  const second = data.vps.find(v => v.projectId !== first.projectId)!
+  const debit = { ...payment, type: 'manual', direction: 'debit' as const, amount: 120 }
+  data.payments = []
+  data.balanceLedger = [
+    debit,
+    { ...debit, id: 'account', vpsId: null },
+    { ...debit, id: 'other', providerAccountId: second.providerAccountId, vpsId: second.id, amount: 30 },
+    { ...debit, id: 'credit', providerAccountId: second.providerAccountId, vpsId: second.id, direction: 'credit' },
+  ]
+  const money = transactionAmounts(data, null)
+  const selected = financeReport(data, money, [first], true, '3m', today)
+  expect(selected.current.total).toBe(120)
+  expect(financeReportRows(selected.operations, 'RUB')).toMatchObject([
+    { ID: debit.id, Журнал: 'Баланс', VPS: first.ip, Проект: first.project, Сумма: 120 },
+  ])
+  const other = financeReport(data, money, [second], true, '3m', today)
+  expect(other.operations.map(entry => entry.row.id)).toEqual(['other', 'credit'])
+  const both = financeReport(data, money, [first, second], true, '3m', today)
+  expect(both.current.total).toBe(150)
+  expect(both.projects).toMatchObject([{ key: first.projectId, expense: 120 }, { key: second.projectId, expense: 30 }])
+})
+
+it('отделяет ручные движения обоих направлений от платежей на обоих графиках', async () => {
+  const { data, payment } = await fixture()
+  const debit = { ...payment, type: 'manual', id: 'debit', direction: 'debit' as const, amount: 120 }
+  data.balanceLedger = [debit, { ...debit, id: 'credit', direction: 'credit' }]
+  data.payments = []
+  const money = transactionAmounts(data, null)
+  const props = { settings: data.settings, transactionValue: money.transactionValue, period: '3m' as const }
+  const empty = financeReport(data, money, data.vps, false, '3m', today)
+  expect(empty.current.total).toBe(120)
+  expect(empty.payments).toEqual([])
+  expect(renderToStaticMarkup(<PaymentsPieChart {...props} payments={empty.payments} />)).toContain('Нет данных о платежах')
+  expect(renderToStaticMarkup(<MonthlyTrendChart {...props} payments={empty.payments} />)).toContain('Нет данных за выбранный период')
+  data.payments = [payment]
+  const mixed = financeReport(data, money, data.vps, false, '3m', today)
+  expect(mixed.current.total).toBe(130)
+  expect(mixed.payments).toEqual([payment])
+  for (const Chart of [PaymentsPieChart, MonthlyTrendChart]) {
+    const html = renderToStaticMarkup(<Chart {...props} payments={mixed.payments} />)
+    expect(html).toContain(formatCurrency(10, 'RUB'))
+    expect(html).not.toContain('manual')
+  }
 })
 
 it('применяет курс хостера, сохраняет валюту при пропусках и не показывает ложное изменение', async () => {

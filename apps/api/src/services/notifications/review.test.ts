@@ -25,6 +25,29 @@ describe('notifications review fixes', () => {
     expect(runWithSpace('space-x', () => buildPaymentExpiryNotification(now))?.messagePlain).toContain('x.example')
   })
 
+  it.each([10, 11, 150])('сообщает обо всех %i истекающих VPS, включая скрытые лимитом Telegram', count => {
+    const insert = getSqlite().prepare(
+      "INSERT INTO vps (id, dns, status, paidUntil) VALUES (?, ?, 'active', ?)",
+    )
+    for (let i = 0; i < count; i++) {
+      insert.run(String(i), `host-${i} & ${'x'.repeat(30)}`, i ? '2026-03-19' : '2026-03-18')
+    }
+    const notice = buildPaymentExpiryNotification(new Date(2026, 2, 15))!
+    expect(notice.data?.vpsIds).toHaveLength(count)
+    expect(notice.messagePlain.match(/• host-/g)).toHaveLength(count)
+    const text = fitTelegramText(notice.messageHtml!)
+    expect(text).toContain(`Всего VPS — ${count}`)
+    expect(text).toContain('host-0 &amp;')
+    expect(text.length).toBeLessThanOrEqual(4096)
+    const shown = text.match(/• host-/g)!.length
+    if (count === 150) {
+      expect(shown).toBeLessThan(count)
+      expect(text).toContain(`и ещё ${count - shown} строк`)
+    } else {
+      expect(shown).toBe(count)
+    }
+  })
+
   it('dedup state does not collide between spaces', () => {
     runWithSpace(MAIN_SPACE_ID, () => markDedupSent('payment_expiry', 'fp-main', 'daily'))
     runWithSpace('space-x', () => markDedupSent('payment_expiry', 'fp-x', 'daily'))

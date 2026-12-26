@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify'
-import { vpsRepository } from '@cfdm/db/repositories/vps'
+import { vpsRepository, type VpsDeleteDependencies } from '@cfdm/db/repositories/vps'
 import { vpsDomainsRepository } from '@cfdm/db/repositories/vps-domains'
 import { vpsGrantsRepository } from '@cfdm/db/repositories/spaces'
 import { getCurrentSpaceId } from '@cfdm/db'
@@ -7,6 +7,19 @@ import { vpsSchema } from '@cfdm/shared/contracts/vps'
 import { auditCreate, auditDelete, auditUpdate } from '../services/audit.js'
 import { actorFromRequest } from '../lib/audit-actor.js'
 import { canWriteInSpace, requireSpaceRole } from '../plugins/space.js'
+
+function deleteConflict(dependencies: VpsDeleteDependencies) {
+  const reasons = []
+  if (dependencies.payments.length) reasons.push(`платежи по ${dependencies.payments.join(', ')}`)
+  if (dependencies.balanceLedger.length) reasons.push(`записи баланса по ${dependencies.balanceLedger.join(', ')}`)
+  return {
+    error: {
+      code: 'CONFLICT',
+      message: `Удаление отменено. Есть ${reasons.join(' и ')}. Перенесите эти VPS в архив или исправьте ошибочные привязки.`,
+      dependencies,
+    },
+  }
+}
 
 export const vpsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/vps', async () => {
@@ -86,6 +99,7 @@ export const vpsRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { id: string } }>('/api/vps/:id', async (req, reply) => {
     if (!requireSpaceRole(req, reply, 'member')) return
     const ok = vpsRepository.delete(req.params.id)
+    if (typeof ok !== 'boolean') return reply.code(409).send(deleteConflict(ok))
     if (!ok) {
       // Shared VPS cannot be deleted from grantee space
       const grant = vpsGrantsRepository.getGrantInCurrentSpace(req.params.id)
@@ -119,7 +133,9 @@ export const vpsRoutes: FastifyPluginAsync = async (app) => {
       return { updated: vpsRepository.bulkStatus(ids, value), status: value }
     }
     if (body.action === 'delete') {
-      return { deleted: vpsRepository.bulkDelete(ids) }
+      const deleted = vpsRepository.bulkDelete(ids)
+      if (typeof deleted !== 'number') return reply.code(409).send(deleteConflict(deleted))
+      return { deleted }
     }
     if (body.action === 'project') {
       const value = body.value == null ? '' : String(body.value)

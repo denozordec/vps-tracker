@@ -1,4 +1,5 @@
-import { accountBalanceApi } from './account-balance.js'
+import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
+import { toIsoCurrency } from './currency.js'
 import { isSyncApiType } from '../contracts/provider.js'
 import { calendarDaysBetween, ledgerBalances, paidUntilDates, type PaidUntilContext } from './paid-until.js'
 
@@ -54,6 +55,7 @@ export interface InventoryHealthInput extends PaidUntilContext {
 function balanceMismatch(account: HealthProviderAccount, ledger?: number): boolean {
   const apiBalance = accountBalanceApi(account)
   if (apiBalance == null || ledger == null || !Number.isFinite(ledger)) return false
+  if (account.currency?.trim() && toIsoCurrency(account.currency) !== toIsoCurrency(accountBalanceCurrency(account))) return false
   const diff = Math.abs(apiBalance - ledger)
   const tol = Math.max(10, Math.abs(apiBalance) * 0.05)
   return diff > tol

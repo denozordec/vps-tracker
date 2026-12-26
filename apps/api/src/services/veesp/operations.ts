@@ -390,12 +390,8 @@ export async function fetchProducts(
   categoryId: string | number,
 ): Promise<VeespProduct[]> {
   const client = clientFor(baseUrl, credentials)
-  try {
-    const json = await client.request<unknown>(`/category/${categoryId}/product`)
-    return unwrapList<VeespProduct>(json, 'products')
-  } catch {
-    return []
-  }
+  const json = await client.request<unknown>(`/category/${categoryId}/product`)
+  return unwrapList<VeespProduct>(json, 'products')
 }
 
 export async function fetchBalance(

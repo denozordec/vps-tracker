@@ -188,7 +188,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     }
   }
 
-  const providerById = snapshot ? providerByIdMap(snapshot.providers) : new Map()
+  const providerById = useMemo(() => providerByIdMap(snapshot?.providers ?? []), [snapshot?.providers])
 
   const projectNameOptions = useMemo(() => {
     const names = new Set<string>()
@@ -226,7 +226,7 @@ function VpsInventory({ expiry }: { expiry: boolean }) {
     [snapshot, ratesData, expiry])
   const expiringVps = useMemo(() => week?.rows.map(row => row.vps), [week])
   const dates = useMemo(() => week ? new Map(week.rows.map(row => [row.vps.id, row.date])) :
-    snapshot && paidUntilDates(snapshot), [week, snapshot])
+    snapshot && paidUntilDates({ ...snapshot, rates: ratesData }), [week, snapshot, ratesData])
   const statusCandidates = useMemo(() => {
     if (expiringVps) return applyVpsFilters(expiringVps, filters, dates)
     const now = new Date()

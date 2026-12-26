@@ -7,14 +7,14 @@ import { computeDashboardStats } from '../services/dashboard-stats.js'
 export const dashboardRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/dashboard/stats', async () => {
     const snap = getDashboardSnapshot()
-    const stats = computeDashboardStats(snap)
+    const totals = dashboardTotals(snap, null)
     const url = snap.settings[0]?.ratesUrl?.trim()
-    const needsRates = (stats.pricedVpsCount > 0 && stats.monthlyBurnEstimate == null)
-      || (stats.balanceAccountCount > 0 && stats.totalBalanceApi == null)
+    const needsRates = (totals.pricedVpsCount > 0 && totals.monthlyBurnEstimate == null)
+      || (totals.balanceAccountCount > 0 && totals.totalBalanceApi == null)
     if (url && needsRates) {
       const rates = normalizeRatesPayload(await fetchSavedRates(url).catch(() => null))
-      if (rates) return { ...stats, ...dashboardTotals(snap, rates) }
+      if (rates) return computeDashboardStats(snap, rates)
     }
-    return stats
+    return computeDashboardStats(snap, null, totals)
   })
 }
