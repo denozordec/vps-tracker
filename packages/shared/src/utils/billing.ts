@@ -1,5 +1,5 @@
 import { toIsoCurrency } from './currency.js'
-import { accountBalanceApi, effectiveAccountBalanceCurrency } from './account-balance.js'
+import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
 import type { PaidUntilVps, PaidUntilAccount } from './paid-until.js'
 
 export interface RatesData {
@@ -8,7 +8,7 @@ export interface RatesData {
   date?: string
 }
 
-interface Provider {
+export interface Provider {
   baseCurrency?: string | null
   usdRate?: string | number | null
   eurRate?: string | number | null
@@ -203,7 +203,7 @@ export function dashboardTotals(
     if (amount == null) continue
     balanceAccountCount++
     const provider = providers.get(a.providerId)
-    const currency = effectiveAccountBalanceCurrency(a, provider, baseCurrency)
+    const currency = accountBalanceCurrency(a, provider, baseCurrency)
     const result = convertWithProviderRate(amount, currency, provider, snapshot.settings, rates)
     balance += result.source === 'no-rates' ? NaN : result.value
   }

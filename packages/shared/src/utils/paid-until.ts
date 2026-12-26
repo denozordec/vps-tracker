@@ -1,5 +1,5 @@
-import { accountBalanceApi } from './account-balance.js'
-import { vpsTariffComparableDailyRate } from './billing.js'
+import { accountBalanceApi, accountBalanceCurrency } from './account-balance.js'
+import { convertWithProviderRate, vpsTariffComparableDailyRate, type Provider, type RatesData } from './billing.js'
 import { toIsoCurrency } from './currency.js'
 
 export interface PaidUntilVps {
@@ -15,6 +15,7 @@ export interface PaidUntilVps {
 
 export interface PaidUntilAccount {
   id: string
+  providerId?: string | null
   billingMode?: string | null
   currency?: string | null
   balanceCurrency?: string | null
@@ -40,6 +41,9 @@ export interface PaidUntilLedgerRow {
 export interface PaidUntilContext {
   vps: PaidUntilVps[]
   providerAccounts: PaidUntilAccount[]
+  providers?: (Provider & { id: string })[]
+  settings?: { baseCurrency?: string | null }[]
+  rates?: RatesData | null
   payments?: PaidUntilPayment[]
   balanceLedger: PaidUntilLedgerRow[]
   now?: Date
@@ -102,6 +106,8 @@ export function coveredDays(balance: number, dailyRate: number): number {
 export function paidUntilDates(ctx: PaidUntilContext): Map<string, Date> {
   const { vps, providerAccounts, now = new Date() } = ctx
   const accounts = new Map(providerAccounts.map((a) => [a.id, a]))
+  const providers = new Map(ctx.providers?.map((p) => [p.id, p]))
+  const settings = ctx.settings?.[0] ?? null
   const dates = new Map<string, Date>()
   const groups = new Map<string, { ids: string[]; rate: number; currency?: string }>()
   for (const item of vps) {
@@ -113,12 +119,25 @@ export function paidUntilDates(ctx: PaidUntilContext): Map<string, Date> {
     const daily = item.tariffType === 'daily' ||
       (!item.tariffType && (account.billingMode === 'daily' || Number(item.dailyRate) > 0))
     if (!daily) continue
-    const group = groups.get(account.id) ?? { ids: [], rate: 0, currency: accountCurrency(account) }
-    const currency = item.currency?.trim() ? toIsoCurrency(item.currency) : group.currency
+    const provider = providers.get(account.providerId ?? '')
+    const api = accountBalanceApi(account)
+    const group = groups.get(account.id) ?? {
+      ids: [], rate: 0,
+      currency: api == null ? accountCurrency(account)
+        : toIsoCurrency(accountBalanceCurrency(account, provider, settings?.baseCurrency || 'RUB')),
+    }
+    const tariff = item.currency?.trim() || account.currency?.trim()
+    const currency = tariff ? toIsoCurrency(tariff) : group.currency
     group.currency ??= currency
-    const rate = vpsTariffComparableDailyRate(item)
-    // Нельзя оценить общий расход, если часть ставок неизвестна или в другой валюте.
-    group.rate += rate > 0 && currency === group.currency ? rate : NaN
+    let rate = vpsTariffComparableDailyRate(item)
+    if (currency && group.currency && currency !== group.currency) {
+      // Приводим ставку к валюте остатка через общую базу. Журнал ведётся в валюте счёта.
+      const dailyBase = convertWithProviderRate(rate, currency, provider, settings, ctx.rates ?? null)
+      const unitBase = convertWithProviderRate(1, group.currency, provider, settings, ctx.rates ?? null)
+      rate = api == null || dailyBase.source === 'no-rates' || unitBase.source === 'no-rates'
+        ? NaN : dailyBase.value / unitBase.value
+    }
+    group.rate += rate > 0 && Number.isFinite(rate) && currency !== 'XXX' ? rate : NaN
     group.ids.push(item.id)
     groups.set(account.id, group)
   }

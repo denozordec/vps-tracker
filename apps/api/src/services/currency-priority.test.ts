@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveProviderCurrency } from '@cfdm/shared/utils/currency'
-import { effectiveAccountBalanceCurrency, syncFallbackCurrency } from '@cfdm/shared/utils/account-balance'
+import { accountBalanceCurrency, effectiveAccountBalanceCurrency, syncFallbackCurrency } from '@cfdm/shared/utils/account-balance'
 
 describe('resolveProviderCurrency', () => {
   it('prefers account currency over provider baseCurrency', () => {
@@ -32,12 +32,23 @@ describe('syncFallbackCurrency', () => {
   })
 })
 
+describe('accountBalanceCurrency', () => {
+  it('prefers the API currency and falls back to the account, provider and app in order', () => {
+    const provider = { baseCurrency: 'USD' }
+    expect(accountBalanceCurrency({ currency: 'RUB', balanceCurrency: 'EUR' }, provider)).toBe('EUR')
+    expect(accountBalanceCurrency({ currency: 'RUB', balance_currency: ' EUR ' }, provider)).toBe('EUR')
+    expect(accountBalanceCurrency({ currency: 'RUB', balanceCurrency: ' ' }, provider)).toBe('RUB')
+    expect(accountBalanceCurrency({ currency: ' ' }, provider)).toBe('USD')
+    expect(accountBalanceCurrency({}, null, 'EUR')).toBe('EUR')
+  })
+})
+
 describe('effectiveAccountBalanceCurrency', () => {
   it('uses the reported balance currency before the provider default', () => {
     expect(effectiveAccountBalanceCurrency({ currency: '', balanceCurrency: 'EUR' }, { baseCurrency: 'USD' })).toBe('EUR')
   })
 
-  it('uses account currency for balance display', () => {
+  it('keeps the account currency for ledger entries without their own currency', () => {
     expect(
       effectiveAccountBalanceCurrency({ currency: 'USD', balance_currency: 'EUR' }, { baseCurrency: 'EUR' }),
     ).toBe('USD')

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeDb, getSqlite } from '@cfdm/db'
-import { resetTestDb, seedTestProvider } from '@cfdm/db/test-setup'
+import { resetTestDb, seedTestProvider, seedTestProviderAccount } from '@cfdm/db/test-setup'
 import { settingsRepository } from '@cfdm/db/repositories/settings'
 import { spacesRepository } from '@cfdm/db/repositories/spaces'
 import { buildApp } from '../index.js'
@@ -42,6 +42,22 @@ describe('rates-proxy', () => {
     ])
     expect(proxy.statusCode).toBe(200)
     expect(stats.json()).toMatchObject({ baseCurrency: 'RUB', monthlyBurnEstimate: 19.55 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the same global rate for the dashboard balance and expiry forecast', async () => {
+    settingsRepository.upsertForSpace('space-main', { baseCurrency: 'RUB', ratesUrl: 'https://rates.test/forecast' })
+    seedTestProvider()
+    seedTestProviderAccount()
+    getSqlite().exec(`
+      UPDATE provider_accounts SET currency='RUB', balance_currency='USD', balance_api=10;
+      INSERT INTO vps (id,providerId,providerAccountId,status,currency,tariffType,dailyRate)
+        VALUES ('v','prov-1','acc-1','active','RUB','daily',5);
+    `)
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ base: 'USD', rates: { RUB: 90 } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await app.inject({ url: '/api/dashboard/stats' })
+    expect(res.json()).toMatchObject({ totalBalanceApi: 900, minRunwayDays: 180, expiringWithin7Days: 0 })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

@@ -153,10 +153,10 @@ function DashboardPage() {
 
   const health = useMemo(() => {
     if (!snapshot) return null
-    const input = { ...snapshot, now: new Date(dataUpdatedAt) }
+    const input = { ...snapshot, rates: ratesData, now: new Date(dataUpdatedAt) }
     const expiry = expiryStats(input)
     return { ...expiry, issues: computeInventoryHealth(input, expiry) }
-  }, [snapshot, dataUpdatedAt])
+  }, [snapshot, dataUpdatedAt, ratesData])
   const totals = useMemo(() => snapshot && dashboardTotals(snapshot, ratesData), [snapshot, ratesData])
 
   return (

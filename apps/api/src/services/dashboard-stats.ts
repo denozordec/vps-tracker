@@ -2,7 +2,7 @@ import type { DashboardStats } from '@cfdm/shared/contracts/dashboard'
 import { notificationRepository } from '@cfdm/db/repositories/notifications'
 import { getDashboardSnapshot } from '@cfdm/db/repositories/snapshot'
 import { computeInventoryHealth, expiryStats } from '@cfdm/shared/utils/inventory-health'
-import { dashboardTotals } from '@cfdm/shared/utils/billing'
+import { dashboardTotals, type RatesData } from '@cfdm/shared/utils/billing'
 import type { PaidUntilContext, PaidUntilVps } from '@cfdm/shared/utils/paid-until'
 
 export function computeMinRunwayDays(
@@ -13,8 +13,10 @@ export function computeMinRunwayDays(
   return expiryStats({ ...ctx, vps, now }).minRunwayDays
 }
 
-export function computeDashboardStats(snap = getDashboardSnapshot()): DashboardStats {
-  const input = { ...snap, now: new Date() }
+export function computeDashboardStats(
+  snap = getDashboardSnapshot(), rates: RatesData | null = null, totals = dashboardTotals(snap, rates),
+): DashboardStats {
+  const input = { ...snap, rates, now: new Date() }
   const expiry = expiryStats(input)
   const issues = computeInventoryHealth(input, expiry)
   const monitored = snap.vps.filter((v) => v.status === 'active' && v.monitoringEnabled)
@@ -27,7 +29,7 @@ export function computeDashboardStats(snap = getDashboardSnapshot()): DashboardS
     totalVpsCount: snap.vps.length,
     providerCount: snap.providers.length,
     accountCount: snap.providerAccounts.length,
-    ...dashboardTotals(snap, null),
+    ...totals,
     monitoredVpsCount: monitored.length,
     downVpsCount: monitored.filter((v) => v.lastHealthStatus === 'down').length,
     failedNotificationCount: notificationRepository.countFailedSince(new Date(input.now.getTime() - 86_400_000), input.now),

@@ -33,7 +33,9 @@ export function buildPaymentExpiryNotification(now = new Date()): NotificationPa
     ? balanceLedgerRepository.totalsByAccount() : []
   const providers = db.select().from(schema.providers).where(eq(schema.providers.spaceId, spaceId)).all()
   const providerNames = new Map(providers.map((p) => [p.id, p.name]))
-  const dates = paidUntilDates({ vps: vpsList, providerAccounts, balanceLedger, now })
+  const settings = db.select({ baseCurrency: schema.settings.baseCurrency })
+    .from(schema.settings).where(eq(schema.settings.spaceId, spaceId)).all()
+  const dates = paidUntilDates({ vps: vpsList, providers, providerAccounts, balanceLedger, settings, now })
 
   const upcoming: { vps: VpsRow; paidUntil: Date; provider: string }[] = []
   for (const vps of vpsList) {
@@ -46,12 +48,13 @@ export function buildPaymentExpiryNotification(now = new Date()): NotificationPa
   upcoming.sort((a, b) => a.paidUntil.getTime() - b.paidUntil.getTime())
   if (upcoming.length === 0) return null
 
-  const lines = upcoming.slice(0, 10).map(({ vps, paidUntil, provider }) => {
+  const lines = upcoming.map(({ vps, paidUntil, provider }) => {
     const dateStr = paidUntil.toLocaleDateString('ru-RU')
-    return `• ${vps.dns || vps.ip} (${provider}) — до ${dateStr}`
+    return `• ${vps.dns || vps.ip} (${provider}) — до ${dateStr}`.replace(/[\r\n]+/g, ' ')
   })
-  const plain = `Истекает оплата (ближайшие ${UPCOMING_DAYS} дней):\n\n${lines.join('\n')}`
-  const html = `⚠️ <b>Истекает оплата</b> (ближайшие ${UPCOMING_DAYS} дней):\n\n${htmlLines(lines)}`
+  const summary = `(ближайшие ${UPCOMING_DAYS} дней)\nВсего VPS — ${upcoming.length}\n\n`
+  const plain = `Истекает оплата ${summary}${lines.join('\n')}`
+  const html = `⚠️ <b>Истекает оплата</b> ${summary}${htmlLines(lines)}`
   const fingerprint = upcoming
     .map(({ vps, paidUntil }) => `${vps.id}:${paidUntil.toISOString().slice(0, 10)}`)
     .sort()

@@ -38,5 +38,9 @@ it('считает общий остаток дней по аккаунту и �
   expect(plan.total).toBe(3090)
   data.vps.forEach(v => { v.currency = 'USD' })
   account.currency = 'USD'
+  const mismatch = buildRenewalSchedule(data, null, today, 90)
+  expect(mismatch.rows).toHaveLength(0)
+  expect(mismatch.undated).toHaveLength(3)
+  account.balanceCurrency = 'USD'
   expect(buildRenewalSchedule(data, null, today, 90).total).toBeNaN()
 })

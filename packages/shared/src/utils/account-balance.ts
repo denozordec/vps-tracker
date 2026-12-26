@@ -11,14 +11,20 @@ export function accountBalanceApi(account: {
   return Number.isFinite(n) ? n : null
 }
 
-export function accountBalanceCurrency(account: {
-  balance_currency?: string | null
-  balanceCurrency?: string | null
-  currency?: string | null
-}): string {
-  return account.balance_currency?.trim() || account.balanceCurrency?.trim() || account.currency?.trim() || 'RUB'
+/** Для остатка API приоритет имеет валюта, в которой его сообщил хостер. */
+export function accountBalanceCurrency(
+  account: {
+    balance_currency?: string | null
+    balanceCurrency?: string | null
+    currency?: string | null
+  },
+  provider?: { baseCurrency?: string | null } | null,
+  fallback = 'RUB',
+): string {
+  return resolveProviderCurrency(provider, account.balance_currency?.trim() || account.balanceCurrency?.trim() || account.currency, fallback)
 }
 
+/** Для операций без своей валюты сохраняем валюту счёта независимо от последней синхронизации. */
 export function effectiveAccountBalanceCurrency(
   account: {
     balance_currency?: string | null
