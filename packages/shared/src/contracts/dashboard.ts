@@ -1,4 +1,5 @@
 export interface DashboardStats {
+  coverage?: import('../utils/coverage.js').VpsCoverage
   activeVpsCount: number
   pricedVpsCount: number
   balanceAccountCount: number

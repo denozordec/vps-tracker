@@ -1,22 +1,34 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { paymentsRepository } from '@cfdm/db/repositories/payments'
-import { paymentSchema } from '@cfdm/shared/contracts/payment'
+import { paymentPatchSchema, paymentSchema } from '@cfdm/shared/contracts/payment'
+import { periodError, validServicePeriod } from '@cfdm/shared/contracts/service-period'
+import { journalHandler, journalReferencesValid } from '../services/finance-journal.js'
 
 export const paymentsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/payments', async () => paymentsRepository.list())
+  app.get('/api/payments/journal', journalHandler(false))
 
   app.post('/api/payments', async (req, reply) => {
     const parsed = paymentSchema.safeParse(req.body)
     if (!parsed.success) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: parsed.error.message } })
     }
+    if (!journalReferencesValid(parsed.data)) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Аккаунт или VPS недоступен' } })
+    }
     return reply.code(201).send(paymentsRepository.create(parsed.data))
   })
 
   app.put<{ Params: { id: string } }>('/api/payments/:id', async (req, reply) => {
-    const parsed = paymentSchema.partial().safeParse(req.body)
+    const parsed = paymentPatchSchema.safeParse(req.body)
     if (!parsed.success) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: parsed.error.message } })
+    }
+    if (!journalReferencesValid(parsed.data)) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Аккаунт или VPS недоступен' } })
+    }
+    if (!validServicePeriod({ ...paymentsRepository.get(req.params.id), ...parsed.data })) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: periodError.message } })
     }
     const updated = paymentsRepository.update(req.params.id, parsed.data)
     if (!updated) {

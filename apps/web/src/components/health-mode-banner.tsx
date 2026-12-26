@@ -5,6 +5,8 @@ import { Button } from '@cfdm/ui/components/button'
 
 const HEALTH_LABELS: Record<string, string> = {
   'no-rate': 'Нет ставки или валюты',
+  'missing-fx': 'Нет курса для пересчёта тарифа',
+  'missing-currency': 'Нет валюты тарифа',
   'paid-overdue': 'Просрочена оплата (оценка)',
   'stale-sync': 'Нет синхронизации более 48 ч',
   'low-balance': 'Низкий баланс аккаунта',

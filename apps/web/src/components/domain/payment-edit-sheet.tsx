@@ -20,6 +20,7 @@ const EMPTY: PaymentFormValues = {
 }
 
 interface PaymentEditSheetProps {
+  planned?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   defaultValues: PaymentFormValues
@@ -41,6 +42,7 @@ export function paymentFormDefaults(
 }
 
 export function PaymentEditSheet({
+  planned,
   open,
   onOpenChange,
   defaultValues,
@@ -56,8 +58,9 @@ export function PaymentEditSheet({
     <FormSheetRhf
       open={open}
       onOpenChange={onOpenChange}
-      title={defaultValues.id ? 'Редактировать платёж' : 'Новый платёж'}
-      submitLabel={defaultValues.id ? 'Сохранить изменения' : 'Добавить платёж'}
+      title={planned ? 'План платежа' : defaultValues.id ? 'Редактировать платёж' : 'Новый платёж'}
+      submitLabel={planned ? 'Сохранить план' : defaultValues.id ? 'Сохранить изменения' : 'Добавить платёж'}
+      description={planned ? 'До проведения план не влияет на фактические расходы и остаток.' : undefined}
       schema={paymentSchema as unknown as ZodType<PaymentFormValues>}
       defaultValues={defaultValues}
       onSubmit={onSubmit}
@@ -125,6 +128,16 @@ export function PaymentEditSheet({
                 options={[{ value: '', label: 'Без привязки к VPS' }, ...vpsOptions]}
               />
             </FormField>
+            {(watch('type') !== 'provider_balance_topup' || watch('serviceFrom') || watch('serviceUntil')) && (
+              <div className="grid gap-3 @md:grid-cols-2">
+                <FormField label="Услуга с" htmlFor="pay-from" error={errors.serviceFrom?.message}>
+                  <Input id="pay-from" type="date" {...register('serviceFrom')} />
+                </FormField>
+                <FormField label="По дату включительно" htmlFor="pay-until" error={errors.serviceUntil?.message}>
+                  <Input id="pay-until" type="date" {...register('serviceUntil')} />
+                </FormField>
+              </div>
+            )}
             <div className="border-t pt-4">
               <FormField label="Заметка" htmlFor="pay-note" error={errors.note?.message}>
                 <Textarea id="pay-note" placeholder="Необязательно" {...register('note')} />

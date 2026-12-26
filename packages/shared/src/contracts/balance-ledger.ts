@@ -1,7 +1,10 @@
 import { z } from 'zod'
 import { calendarDate } from '../utils/paid-until.js'
+import { periodError, servicePeriodFields, validServicePeriod } from './service-period.js'
 
-export const balanceLedgerSchema = z.object({
+const fields = z.object({
+  ...servicePeriodFields,
+  status: z.literal('posted').optional(),
   id: z.string().optional(),
   type: z.string().min(1).default('manual'),
   date: z.string().refine((value) => calendarDate(value) != null, 'Invalid date'),
@@ -13,4 +16,6 @@ export const balanceLedgerSchema = z.object({
   note: z.string().optional().default(''),
 })
 
+export const balanceLedgerSchema = fields.refine(validServicePeriod, periodError)
+export const balanceLedgerPatchSchema = fields.partial()
 export type BalanceLedger = z.infer<typeof balanceLedgerSchema>

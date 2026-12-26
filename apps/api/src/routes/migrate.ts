@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify'
-import { consolidateAllProviderApiSources, getSqlite } from '@cfdm/db'
+import { consolidateAllProviderApiSources, getSqlite, MAIN_SPACE_ID, withFinanceSource } from '@cfdm/db'
+import { LegacySpaceConflict, prepareLegacyWrite } from '@cfdm/db/repositories/legacy-migration'
 import { requireGlobalAdmin } from '../plugins/space.js'
 
 export const migrateRoutes: FastifyPluginAsync = async (app) => {
@@ -13,11 +14,9 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
     const payload = data as Record<string, unknown>
     const sqlite = getSqlite()
 
-    try {
+    const migrate = sqlite.transaction(() => {
       if (Array.isArray(payload.providers) && payload.providers.length > 0) {
-        const stmt = sqlite.prepare(
-          `INSERT OR REPLACE INTO providers (id, name, website, contact, baseCurrency, usdRate, eurRate, notes, apiType, apiBaseUrl) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
+        const stmt = prepareLegacyWrite('providers')
         for (const raw of payload.providers) {
           const p = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
           stmt.run(
@@ -36,9 +35,7 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
       }
 
       if (Array.isArray(payload.providerAccounts) && payload.providerAccounts.length > 0) {
-        const stmt = sqlite.prepare(
-          `INSERT OR REPLACE INTO provider_accounts (id, providerId, name, panelUrl, currency, billingMode, notes, apiType, apiBaseUrl, apiCredentials) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
+        const stmt = prepareLegacyWrite('provider_accounts')
         for (const raw of payload.providerAccounts) {
           const acc = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
           stmt.run(
@@ -57,8 +54,7 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
       }
 
       if (Array.isArray(payload.vps) && payload.vps.length > 0) {
-        const sql = `INSERT OR REPLACE INTO vps (id, ip, ipv6, additionalIps, dns, providerId, providerAccountId, country, city, datacenter, os, vcpu, ramGb, diskGb, diskType, virtualization, bandwidthTb, sshPort, rootUser, purpose, environment, project, projectId, monitoringEnabled, backupEnabled, status, tariffType, currency, dailyRate, monthlyRate, createdAt, paidUntil, notes, userOverrides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        const stmt = sqlite.prepare(sql)
+        const stmt = prepareLegacyWrite('vps')
         for (const raw of payload.vps) {
           const v = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
           const additionalIps = Array.isArray(v.additionalIps) ? JSON.stringify(v.additionalIps) : '[]'
@@ -107,9 +103,7 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
       }
 
       if (Array.isArray(payload.payments) && payload.payments.length > 0) {
-        const stmt = sqlite.prepare(
-          `INSERT OR REPLACE INTO payments (id, type, date, amount, currency, providerAccountId, vpsId, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
+        const stmt = prepareLegacyWrite('payments')
         for (const raw of payload.payments) {
           const pm = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
           stmt.run(
@@ -126,9 +120,7 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
       }
 
       if (Array.isArray(payload.balanceLedger) && payload.balanceLedger.length > 0) {
-        const stmt = sqlite.prepare(
-          `INSERT OR REPLACE INTO balance_ledger (id, type, date, amount, currency, direction, providerAccountId, vpsId, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
+        const stmt = prepareLegacyWrite('balance_ledger')
         for (const raw of payload.balanceLedger) {
           const bl = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
           stmt.run(
@@ -151,9 +143,7 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
           ? [payload.settings]
           : []
       if (settingsList.length > 0) {
-        const stmt = sqlite.prepare(
-          `INSERT OR REPLACE INTO settings (id, baseCurrency, ratesUrl, autoConvert, ratesUpdatedAt, syncEnabled, syncIntervalMinutes) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        )
+        const stmt = prepareLegacyWrite('settings')
         for (const raw of settingsList) {
           const s = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
           stmt.run(
@@ -168,9 +158,15 @@ export const migrateRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
-      consolidateAllProviderApiSources(sqlite)
+      consolidateAllProviderApiSources(sqlite, MAIN_SPACE_ID)
+    })
+    try {
+      withFinanceSource('migration', migrate)
       return { ok: true }
     } catch (err) {
+      if (err instanceof LegacySpaceConflict) {
+        return reply.code(409).send({ error: { code: 'CONFLICT', message: err.message } })
+      }
       req.log.error(err)
       const message = err instanceof Error ? err.message : 'Migration failed'
       return reply.code(500).send({ error: { code: 'INTERNAL_ERROR', message } })

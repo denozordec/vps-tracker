@@ -70,7 +70,7 @@ export function JournalPeriod({ from, to, onChange }: Range & { onChange: (range
   )
 }
 
-export function journalMenus(data: DataSnapshot, currencies: string[], filters: JournalFilters, ledger: boolean) {
+export function journalMenus(data: DataSnapshot, currencies: string[], filters: JournalFilters) {
   const byName = (items: { id: string; name: string }[]) => items.map(v => ({ value: v.id, label: v.name }))
   const values = (items: string[]) => items.map(value => ({ value, label: value }))
   const accounts = data.providerAccounts.filter(a => !filters.provider || a.providerId === filters.provider)
@@ -78,13 +78,11 @@ export function journalMenus(data: DataSnapshot, currencies: string[], filters: 
   return [
     { field: 'provider', title: 'Хостер', options: byName(data.providers) },
     { field: 'account', title: 'Аккаунт', options: byName(accounts) },
-    ...(ledger ? [] : [
-      { field: 'project', title: 'Проект', options: values(projects) },
-      { field: 'vps', title: 'Сервер', options: data.vps
-        .filter(v => (!filters.project || v.project === filters.project) && (!filters.provider || v.providerId === filters.provider)
-          && (!filters.account || v.providerAccountId === filters.account))
-        .map(v => ({ value: v.id, label: v.dns || v.ip || v.id })) },
-    ] as const),
+    { field: 'project', title: 'Проект', options: values(projects) },
+    { field: 'vps', title: 'Сервер', options: data.vps
+      .filter(v => (!filters.project || v.project === filters.project) && (!filters.provider || v.providerId === filters.provider)
+        && (!filters.account || v.providerAccountId === filters.account))
+      .map(v => ({ value: v.id, label: v.dns || v.ip || v.id })) },
     { field: 'currency', title: 'Валюта', options: values(currencies) },
   ] as const
 }

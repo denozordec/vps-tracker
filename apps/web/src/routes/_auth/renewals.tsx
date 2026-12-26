@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 
 import { Button } from '@cfdm/ui/components/button'
+import { coverageLabels, vpsCoverage } from '@cfdm/shared/utils/coverage'
 import { ToggleGroup, ToggleGroupItem } from '@cfdm/ui/components/toggle-group'
 import { Skeleton } from '@cfdm/ui/components/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@cfdm/ui/components/tooltip'
@@ -16,6 +17,7 @@ import { dataGridCellStack } from '@/components/data-grid-cells'
 import type { DataGridColumn } from '@/components/data-grid-types'
 import { RenewalCalendar } from '@/components/domain/renewal-calendar'
 import { RenewalFunding } from '@/components/domain/renewal-funding'
+import { PlanningReports } from '@/components/domain/planning-reports'
 import { ServerIdentity, ServerTerm } from '@/components/domain/vps-inventory'
 import { InventoryFilters } from '@/components/inventory-filters'
 import { ListFiltersBar } from '@/components/list-filters-bar'
@@ -31,7 +33,8 @@ import { buildRenewalSchedule, renewalCsvRows, renewalTones, type RenewalFilters
 import { environmentLabel, formatCurrency, localDateKey, vpsTariffMonthlyBurn } from '@/lib/format'
 import { NO_PROJECT_KEY } from '@/lib/project-analytics'
 import { fundingForSchedule } from '@/lib/renewal-funding'
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { snapshotQueryOptions } from '@/queries/snapshot'
+import { usePlanning } from '@/queries/planning'
 import '@/styles/vps-inventory.css'
 import '@/styles/renewals.css'
 
@@ -42,34 +45,62 @@ export const Route = createFileRoute('/_auth/renewals')({
 })
 
 function RenewalsPage() {
+  const [view, setView] = useState('schedule')
   const [horizon, setHorizon] = useState('30')
   const [filters, setFilters] = useState<RenewalFilters>({})
   const [showCalendar, setShowCalendar] = useState(false)
   const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
   const settings = snapshot?.settings[0]
-  const { data: rates = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
+  const planning = usePlanning(snapshot, dataUpdatedAt, view === 'budget')
+  const { rates, estimates, today, history } = planning
   const currency = settings?.baseCurrency || 'RUB'
   const fullPlan = useMemo(
-    () => snapshot && buildRenewalSchedule(snapshot, rates, new Date(dataUpdatedAt), Number(horizon)),
-    [snapshot, rates, dataUpdatedAt, horizon],
+    () => view === 'schedule' && snapshot ? buildRenewalSchedule(snapshot, rates, today, Number(horizon), {}, estimates) : undefined,
+    [snapshot, rates, today, horizon, estimates, view],
   )
   const funding = useMemo(() => snapshot && fullPlan && fundingForSchedule(snapshot, fullPlan), [snapshot, fullPlan])
   const filtered = Object.values(filters).some(Boolean)
   const schedule = useMemo(
     () => filtered && snapshot && fullPlan
-      ? buildRenewalSchedule(snapshot, rates, fullPlan.today, Number(horizon), filters)
+      ? buildRenewalSchedule(snapshot, rates, fullPlan.today, Number(horizon), filters, estimates)
       : fullPlan,
-    [filtered, snapshot, rates, fullPlan, horizon, filters],
+    [filtered, snapshot, rates, fullPlan, horizon, filters, estimates],
   )
+  const coverage = useMemo(() => snapshot && schedule &&
+    vpsCoverage({ ...snapshot, vps: schedule.rows.map(row => row.vps) }, rates), [snapshot, schedule, rates])
   const accounts = snapshot?.providerAccounts.filter(a => !filters.providerId || a.providerId === filters.providerId)
   const projects = snapshot?.serverProjects ?? []
   function updateFilters(change: RenewalFilters) {
     setFilters(current => ({ ...current, ...change }))
   }
   function exportCsv() {
-    if (!schedule) return
+    if (!schedule || !coverage) return
     const date = localDateKey(filters.date ?? schedule.end)
-    downloadFinanceCsv(`renewals-${date}.csv`, renewalCsvRows(schedule, currency))
+    downloadFinanceCsv(`renewals-${date}.csv`, renewalCsvRows(schedule, currency).map((row, i) => {
+      const { missing } = schedule.rows[i]
+      return {
+        ...row, 'Учтено VPS': coverage.included, 'Всего VPS': coverage.total, 'Покрытие, %': coverage.percent ?? '',
+        'Причина пропуска': missing ? coverageLabels[missing] : '',
+      }
+    }))
+  }
+
+  const tabs = <CountedLineTabs value={view} onValueChange={setView} tabs={[
+    { id: 'schedule', label: 'Продления' }, { id: 'budget', label: 'Бюджет' }, { id: 'reconcile', label: 'Сверка' },
+  ]} />
+  if (view !== 'schedule') {
+    const plans = view === 'budget' ? planning.plans : undefined
+    return (
+      <PageShell className="renewals-page">
+        {tabs}
+        <QueryState data={snapshot} isLoading={isLoading || history.isLoading || !!plans?.isLoading}
+          isError={isError || history.isError || !!plans?.isError} error={error || history.error || plans?.error}
+          onRetry={() => { void refetch(); void history.refetch(); void plans?.refetch() }}>
+          {data => <PlanningReports data={data} planning={planning} budget={view === 'budget'}
+            initialFilters={{ accountId: filters.accountId, providerId: filters.providerId, projectId: filters.projectId }} />}
+        </QueryState>
+      </PageShell>
+    )
   }
 
   const columns: DataGridColumn<RenewalSchedule['rows'][number]>[] = [
@@ -105,14 +136,14 @@ function RenewalsPage() {
       },
     },
     {
-      key: 'cost', header: 'В месяц', size: 116, icon: CoinsIcon,
+      key: 'cost', header: 'За 30 дней', size: 116, icon: CoinsIcon,
       headerClassName: 'text-right [&>div]:justify-end', className: 'text-right',
       sortValue: row => Number.isFinite(row.cost) ? row.cost : Infinity, sortingFn: 'basic',
       cell: row => dataGridCellStack(
         Number.isFinite(row.cost)
           ? formatCurrency(row.cost, currency)
-          : formatCurrency(vpsTariffMonthlyBurn(row.vps), row.currency),
-        !Number.isFinite(row.cost) ? 'Нет курса' : row.vps.tariffType === 'daily' ? 'за 30 дней' : undefined,
+          : row.missing === 'fx' ? formatCurrency(vpsTariffMonthlyBurn(row.vps), row.currency) : '—',
+        row.missing ? coverageLabels[row.missing] : row.vps.tariffType === 'daily' ? 'за 30 дней' : undefined,
         'items-end gap-0.5 tabular-nums',
       ),
     },
@@ -120,6 +151,7 @@ function RenewalsPage() {
 
   return (
     <PageShell className="renewals-page">
+      {tabs}
       <PageHeader title="Продления" actions={
         <Button size="sm" variant="outline" disabled={!schedule?.count || isError} onClick={exportCsv}>
           <DownloadIcon data-icon="inline-start" />
@@ -133,9 +165,10 @@ function RenewalsPage() {
               ? format(filters.date, 'd MMMM yyyy', { locale: ru })
               : `По ${format(schedule.end, 'd MMMM yyyy', { locale: ru })} включительно`}</span>
             <span>В графике <b>{schedule.count} VPS</b></span>
+            {coverage && coverage.percent != null && <span>Учтено <b>{coverage.included} из {coverage.total} · {coverage.percent} %</b></span>}
             <Tooltip>
               <TooltipTrigger render={<span tabIndex={0} role="status" className="renewal-forecast" />}>
-                Прогноз на месяц <b>{formatCurrency(schedule.total, currency)}</b>
+                Оценка за 30 дней <b>{schedule.missingRates ? 'неполные данные' : formatCurrency(schedule.total, currency)}</b>
               </TooltipTrigger>
               <TooltipContent side="top">
                 <span className="grid gap-1 tabular-nums">
@@ -145,13 +178,15 @@ function RenewalsPage() {
                   {(['overdue', 'soon', 'later'] as const).map(tone => schedule[tone] > 0 && (
                     <span key={tone} className="flex justify-between gap-4">
                       <span>{renewalTones[tone]} · {schedule[tone]} VPS</span>
-                      <b>{formatCurrency(schedule.amounts[tone], currency)}</b>
+                      <b>{Number.isFinite(schedule.amounts[tone]) ? formatCurrency(schedule.amounts[tone], currency) : '—'}</b>
                     </span>
                   ))}
                 </span>
               </TooltipContent>
             </Tooltip>
-            {schedule.missingRates > 0 && <span data-health="warning">Без пересчёта <b>{schedule.missingRates} VPS</b></span>}
+            {schedule.missingRates > 0 && coverage?.partialAmount != null && <span data-health="warning">
+              Неполная сумма <b>{formatCurrency(coverage.partialAmount, currency)}</b>
+            </span>}
           </>
         )}
         tools={<>
@@ -178,6 +213,10 @@ function RenewalsPage() {
           </Button>
         </>}
       />
+      {history.isError && <p role="alert" className="text-sm">
+        История тарифов недоступна. Сроки рассчитаны по снимку баланса.{' '}
+        <Button type="button" size="sm" variant="outline" onClick={() => history.refetch()}>Повторить</Button>
+      </p>}
       <QueryState
         data={schedule}
         isLoading={isLoading}
@@ -198,6 +237,16 @@ function RenewalsPage() {
                 <RenewalFunding key={horizon} accounts={funding} horizon={horizon} selected={filters.accountId}
                   onSelect={accountId => accountId ? setFilters({ accountId }) : updateFilters({ accountId })} />
               )}
+              {plan.missingRates > 0 && <details className="text-sm">
+                <summary className="cursor-pointer">Пропуски в оценке · {plan.missingRates} VPS</summary>
+                <ul className="mt-2 grid gap-1">
+                  {plan.rows.map(({ vps, missing }) => missing && <li key={vps.id}>
+                    <Link className="underline underline-offset-2" to="/vps/$vpsId" params={{ vpsId: vps.id }}>
+                      {vps.dns || vps.ip || vps.id}
+                    </Link> · {coverageLabels[missing]}
+                  </li>)}
+                </ul>
+              </details>}
               {plan.undated.length > 0 && (
                 <details className="text-xs">
                   <summary className="cursor-pointer">Без срока оплаты · {plan.undated.length} VPS вне прогноза</summary>

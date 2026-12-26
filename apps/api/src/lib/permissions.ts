@@ -52,6 +52,8 @@ const RULES: Rule[] = [
       p.startsWith('/api/projects') ||
       p.startsWith('/api/topology') ||
       p.startsWith('/api/data') ||
+      p.startsWith('/api/inventory') ||
+      p.startsWith('/api/tariff-history') ||
       p.startsWith('/api/censorcheck') ||
       p.startsWith('/api/ipregion'),
     permission: 'vps:vps:read',
@@ -60,6 +62,7 @@ const RULES: Rule[] = [
     methods: ['POST', 'PUT', 'PATCH', 'DELETE'],
     match: (p) =>
       p.startsWith('/api/vps') ||
+      p.startsWith('/api/tariff-history') ||
       p.startsWith('/api/projects') ||
       p.startsWith('/api/topology'),
     permission: 'vps:vps:write',
@@ -82,6 +85,8 @@ const RULES: Rule[] = [
     methods: ['GET'],
     match: (p) =>
       p.startsWith('/api/payments') ||
+      p.startsWith('/api/finance/') ||
+      p.startsWith('/api/financial-plans') ||
       p.startsWith('/api/balance-ledger') ||
       p.startsWith('/api/rates'),
     permission: 'vps:payments:read',
@@ -90,6 +95,7 @@ const RULES: Rule[] = [
     methods: ['POST', 'PUT', 'PATCH', 'DELETE'],
     match: (p) =>
       p.startsWith('/api/payments') ||
+      p.startsWith('/api/financial-plans') ||
       p.startsWith('/api/balance-ledger'),
     permission: 'vps:payments:write',
   },

@@ -10,6 +10,10 @@ import { fileURLToPath } from 'node:url'
 import { getDb } from '@cfdm/db'
 
 import { dataRoutes } from './routes/data.js'
+import { inventoryRoutes } from './routes/inventory.js'
+import { financeRoutes } from './routes/finance.js'
+import { financialPlansRoutes } from './routes/financial-plans.js'
+import { tariffHistoryRoutes } from './routes/tariff-history.js'
 import { vpsRoutes } from './routes/vps.js'
 import { providersRoutes } from './routes/providers.js'
 import { providerAccountsRoutes } from './routes/provider-accounts.js'
@@ -78,6 +82,10 @@ export async function buildApp(opts: BuildAppOptions = {}) {
   await app.register(spacesRoutes)
   await app.register(portalUsersRoutes)
   await app.register(dataRoutes)
+  await app.register(inventoryRoutes)
+  await app.register(financeRoutes)
+  await app.register(financialPlansRoutes)
+  await app.register(tariffHistoryRoutes)
   await app.register(vpsRoutes)
   await app.register(providersRoutes)
   await app.register(providerAccountsRoutes)

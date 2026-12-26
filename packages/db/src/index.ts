@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
 import { dirname, join, resolve } from 'node:path'
 import * as schema from './schema/index.js'
 import { ensureRuntimeSchema } from './runtime-migrate.js'
+import { hasCrossSpaceHistory } from './finance-history.js'
 
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0')
 
@@ -94,7 +95,9 @@ function prepareBackup(path: string): void {
         throw new InvalidDatabaseBackupError()
       }
     }
-    if (sqlite.prepare('PRAGMA foreign_key_check').get()) throw new InvalidDatabaseBackupError()
+    if (sqlite.prepare('PRAGMA foreign_key_check').get() || hasCrossSpaceHistory(sqlite)) {
+      throw new InvalidDatabaseBackupError()
+    }
   } catch (error) {
     if (error instanceof Database.SqliteError && /^SQLITE_(ERROR|CORRUPT|NOTADB|CONSTRAINT|MISMATCH)/.test(error.code)) {
       throw new InvalidDatabaseBackupError(error)
@@ -145,6 +148,8 @@ export function reloadDatabaseFromBuffer(buffer: Buffer): void {
 }
 
 export { schema }
+export { hasCrossSpaceHistory, saveGlobalRates, seedTariffHistory, withFinanceSource } from './finance-history.js'
+export { listTariffHistory } from './repositories/tariff-history.js'
 export {
   MAIN_SPACE_ID,
   getCurrentSpaceId,

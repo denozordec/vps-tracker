@@ -1,5 +1,4 @@
 import { Outlet, createFileRoute, redirect } from '@tanstack/react-router'
-import { snapshotQueryOptions } from '@/queries/snapshot'
 import {
   can,
   ensureAuthConfig,
@@ -43,8 +42,6 @@ export const Route = createFileRoute('/_auth')({
       }
     }
   },
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: AuthLayout,
 })
 

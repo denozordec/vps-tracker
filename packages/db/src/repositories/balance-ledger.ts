@@ -1,4 +1,5 @@
 import { and, desc, eq, sql } from 'drizzle-orm'
+import { localDateKey } from '@cfdm/shared/utils/paid-until'
 import { getDb, schema } from '../index.js'
 import { getCurrentSpaceId } from '../space-context.js'
 import { generateId } from './utils.js'
@@ -20,16 +21,20 @@ function normalize(input: Partial<Row>) {
     providerAccountId: input.providerAccountId || null,
     vpsId: input.vpsId || null,
     note: input.note ?? '',
+    serviceFrom: input.serviceFrom || null,
+    serviceUntil: input.serviceUntil || null,
   }
 }
 
 export const balanceLedgerRepository = {
-  totalsByAccount() {
-    const { providerAccountId, currency, direction, amount, spaceId } = schema.balanceLedger
+  totalsByAccount(now = new Date()) {
+    const { providerAccountId, currency, direction, amount, spaceId, date } = schema.balanceLedger
+    const today = localDateKey(now)
     return getDb()
       .select({ providerAccountId, currency, direction, amount: sql<number>`sum(${amount})` })
       .from(schema.balanceLedger)
-      .where(eq(spaceId, getCurrentSpaceId()))
+      .where(and(eq(spaceId, getCurrentSpaceId()),
+        sql`case when length(${date}) = 10 then ${date} else cfdm_day(${date}) end <= ${today}`))
       .groupBy(providerAccountId, currency, direction)
       .all()
   },

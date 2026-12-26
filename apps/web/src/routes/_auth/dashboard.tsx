@@ -1,4 +1,4 @@
-import { transactionAmounts } from '@/lib/chart-analytics'
+import { providerByIdMap } from '@/lib/provider-sync'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -23,7 +23,7 @@ import {
   CalendarClockIcon,
 } from 'lucide-react'
 
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
 import { dashboardTotals } from '@cfdm/shared/utils/billing'
 import { OpsDashboard, QuickActionGrid, type KpiStatCard, type QuickActionItem } from '@/components/reui-kit'
 import { QueryState } from '@/components/query-state'
@@ -44,11 +44,8 @@ import { computeInventoryHealth, expiryStats, STALE_SYNC_HOURS, type InventoryIs
 import { buildAtRiskAccounts, type AtRiskAccount } from '@/lib/account-health'
 import { formatInProviderCurrency, convertVpsMonthlyBurnToBase, formatCurrency, vpsTariffMonthlyBurn, effectiveVpsTariffCurrency } from '@/lib/format'
 import { exportActiveVpsCsv } from '@/lib/export-csv'
-import {
-  ChartsGrid,
-  DashboardPaymentsChart,
-  DashboardExpensesChart,
-} from '@/components/domain/charts'
+import { DashboardFinanceCharts } from '@/components/domain/dashboard-finance-charts'
+import { FinanceCoverage } from '@/components/domain/finance-coverage'
 
 import type { Vps } from '@/types/entities'
 
@@ -104,8 +101,6 @@ const DASHBOARD_QUICK_ACTIONS: QuickActionItem[] = [
 ]
 
 export const Route = createFileRoute('/_auth/dashboard')({
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(snapshotQueryOptions()),
   component: DashboardPage,
 })
 
@@ -143,13 +138,10 @@ function accountUnit(count: number) {
 function DashboardPage() {
   const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState('issues')
-  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
   const settings = snapshot?.settings?.[0]
   const { data: ratesData = null } = useQuery(ratesQueryOptions(settings?.ratesUrl))
-  const { providerById, transactionValue } = useMemo(
-    () => transactionAmounts(snapshot, ratesData),
-    [snapshot, ratesData],
-  )
+  const providerById = useMemo(() => providerByIdMap(snapshot?.providers ?? []), [snapshot?.providers])
 
   const health = useMemo(() => {
     if (!snapshot) return null
@@ -439,6 +431,7 @@ function DashboardPage() {
                 description="Экспорт активных VPS"
                 kpiCards={kpiCards}
               >
+                <FinanceCoverage snapshot={snap} rates={ratesData} />
                 <span className="sr-only">
                   {activeTab === 'issues'
                     ? (issuesCount ? 'Требует внимания' : 'Проверка инфраструктуры') + ' — ставка, оплата, синхронизация и баланс аккаунтов'
@@ -512,24 +505,7 @@ function DashboardPage() {
 
               {activeTab === 'issues' && (
                 <>
-                  <ChartsGrid>
-                    <DashboardPaymentsChart
-                      payments={snap.payments}
-                      settings={snap.settings}
-                      transactionValue={transactionValue}
-                      className="h-full"
-                    />
-                    <DashboardExpensesChart
-                      transactionValue={transactionValue}
-                      payments={snap.payments}
-                      balanceLedger={snap.balanceLedger ?? []}
-                      vps={snap.vps}
-                      providers={snap.providers}
-                      settings={snap.settings}
-                      ratesData={ratesData}
-                      className="h-full"
-                    />
-                  </ChartsGrid>
+                  <DashboardFinanceCharts snapshot={snap} rates={ratesData} />
                   {settings?.showQuickActions !== false && (
                     <QuickActionGrid
                       className="dashboard-quick-actions"

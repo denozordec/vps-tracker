@@ -1,14 +1,20 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { balanceLedgerRepository } from '@cfdm/db/repositories/balance-ledger'
-import { balanceLedgerSchema } from '@cfdm/shared/contracts/balance-ledger'
+import { balanceLedgerPatchSchema, balanceLedgerSchema } from '@cfdm/shared/contracts/balance-ledger'
+import { periodError, validServicePeriod } from '@cfdm/shared/contracts/service-period'
+import { journalHandler, journalReferencesValid } from '../services/finance-journal.js'
 
 export const balanceLedgerRoutes: FastifyPluginAsync = async (app) => {
   app.get('/api/balance-ledger', async () => balanceLedgerRepository.list())
+  app.get('/api/balance-ledger/journal', journalHandler(true))
 
   app.post('/api/balance-ledger', async (req, reply) => {
     const parsed = balanceLedgerSchema.safeParse(req.body)
     if (!parsed.success) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: parsed.error.message } })
+    }
+    if (!journalReferencesValid(parsed.data)) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Аккаунт или VPS недоступен' } })
     }
     const { type, direction } = parsed.data
     const inferred = ['topup', 'provider_balance_topup', 'credit'].includes(type) ? 'credit'
@@ -20,9 +26,15 @@ export const balanceLedgerRoutes: FastifyPluginAsync = async (app) => {
   })
 
   app.put<{ Params: { id: string } }>('/api/balance-ledger/:id', async (req, reply) => {
-    const parsed = balanceLedgerSchema.partial().safeParse(req.body)
+    const parsed = balanceLedgerPatchSchema.safeParse(req.body)
     if (!parsed.success) {
       return reply.code(400).send({ error: { code: 'VALIDATION', message: parsed.error.message } })
+    }
+    if (!journalReferencesValid(parsed.data)) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: 'Аккаунт или VPS недоступен' } })
+    }
+    if (!validServicePeriod({ ...balanceLedgerRepository.get(req.params.id), ...parsed.data })) {
+      return reply.code(400).send({ error: { code: 'VALIDATION', message: periodError.message } })
     }
     const updated = balanceLedgerRepository.update(req.params.id, parsed.data)
     if (!updated) {

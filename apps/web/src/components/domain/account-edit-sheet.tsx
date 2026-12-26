@@ -11,8 +11,11 @@ import { SelectField } from '@/components/select-field'
 import { LoadingButton } from '@/components/loading-button'
 import type { ZodType } from 'zod'
 import { providerAccountSchema, type ProviderAccountFormValues } from '@/lib/schemas'
-import type { BillingMode, Provider } from '@/types/entities'
-import { billingModeLabel } from '@/lib/format'
+import type { BillingMode, Provider, ProviderAccount } from '@/types/entities'
+import { billingModeLabel, formatCurrency } from '@/lib/format'
+import { accountBalanceApi } from '@/lib/account'
+import type { EstimatedBalance } from '@cfdm/shared/utils/estimated-balance'
+import { calendarDate } from '@cfdm/shared/utils/paid-until'
 import { api, ApiError } from '@/lib/api-client'
 import { accountCredentialLabels, isTokenApiType } from '@/lib/provider-sync'
 
@@ -28,6 +31,9 @@ const EMPTY: ProviderAccountFormValues = {
 }
 
 interface ProviderAccountEditSheetProps {
+  account?: ProviderAccount
+  estimate?: EstimatedBalance
+  calculatedAt: Date
   open: boolean
   onOpenChange: (open: boolean) => void
   defaultValues: ProviderAccountFormValues
@@ -52,6 +58,9 @@ export function providerAccountFormDefaults(
 }
 
 export function ProviderAccountEditSheet({
+  account,
+  estimate,
+  calculatedAt,
   open,
   onOpenChange,
   defaultValues,
@@ -61,6 +70,11 @@ export function ProviderAccountEditSheet({
   onBalanceRefreshed,
 }: ProviderAccountEditSheetProps) {
   const isEdit = Boolean(defaultValues.id)
+  const measured = account && accountBalanceApi(account)
+  const timestamp = account?.balanceUpdatedAt
+  const measuredAt = timestamp && calendarDate(timestamp)
+    ? timestamp.length === 10 ? timestamp : new Date(timestamp).toLocaleString('ru-RU')
+    : 'нет даты'
   const initialProvider = providers.find((p) => p.id === defaultValues.providerId)
 
   const testMut = useMutation({
@@ -116,6 +130,21 @@ export function ProviderAccountEditSheet({
 
         return (
           <>
+            {account && (
+              <div className="grid gap-1 text-sm tabular-nums">
+                <p>Баланс API · {measuredAt} · <b>{
+                  measured == null ? 'нет данных' : estimate?.currency ? formatCurrency(measured, estimate.currency) : measured
+                }</b></p>
+                <p>Расчёт на {calculatedAt.toLocaleString('ru-RU')} · <b>{
+                  estimate?.amount != null && estimate.currency ? formatCurrency(estimate.amount, estimate.currency)
+                    : estimate?.reason || 'нет данных'
+                }</b></p>
+                <p className="text-xs text-muted-foreground">
+                  Учтены движения после снимка и полные расчётные дни всех активных VPS аккаунта.
+                  {estimate?.assumedRate && ' Без истории использованы текущие ставки.'}
+                </p>
+              </div>
+            )}
             <FormField label="Хостер" htmlFor="acc-provider" error={errors.providerId?.message}>
               <SelectField
                 triggerId="acc-provider"

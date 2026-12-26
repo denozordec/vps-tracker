@@ -20,6 +20,7 @@ import { z } from 'zod'
 import { buildApiCredentials } from '@cfdm/shared/utils/api-credentials'
 
 import { snapshotQueryOptions } from '@/queries/snapshot'
+import { usePlanning } from '@/queries/planning'
 import { api, ApiError } from '@/lib/api-client'
 import { Button } from '@cfdm/ui/components/button'
 import { Badge } from '@/components/reui/badge'
@@ -92,13 +93,15 @@ function AccountsPage() {
   const { health } = Route.useSearch()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { data: snapshot, dataUpdatedAt, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
+  const { estimates, history, today } = usePlanning(snapshot, dataUpdatedAt)
   const [open, setOpen] = useState(false)
   const [visibility, setVisibility] = useState<Record<string, boolean>>({ login: false, sync: false })
   const [filters, setFilters] = useState<AccountFiltersState>(buildDefaultAccountFilters())
   const [formDefaults, setFormDefaults] = useState<ProviderAccountFormValues>(
     providerAccountFormDefaults(null, snapshot?.providers[0]?.id ?? ''),
   )
+  const selected = snapshot?.providerAccounts.find(account => account.id === formDefaults.id)
 
   const saveMut = useMutation({
     mutationFn: (r: ProviderAccountFormValues) => {
@@ -318,7 +321,7 @@ function AccountsPage() {
     {
       key: 'balance',
       size: 136,
-      header: 'Баланс',
+      header: 'Баланс API',
       icon: WalletIcon,
       headerClassName: 'hosting-money-title',
       className: 'hosting-money text-right tabular-nums',
@@ -330,9 +333,27 @@ function AccountsPage() {
         const cur = a.balance_currency?.trim() || a.balanceCurrency?.trim() || effectiveAccountBalanceCurrency(a, provider)
         return dataGridCellStack(
           formatCurrency(balance, cur),
-          a.enoughmoneyto ? `до ${a.enoughmoneyto}` : undefined,
+          a.enoughmoneyto ? `до ${a.enoughmoneyto}` : a.balanceUpdatedAt ? formatRelativeTime(a.balanceUpdatedAt) : 'Нет даты',
           healthCtx.get(a.id)?.includes('low-balance') ? 'gap-0.5 text-destructive' : 'gap-0.5',
         )
+      },
+    },
+    {
+      key: 'estimate',
+      header: 'Расчётный остаток',
+      icon: ClockIcon,
+      size: 170,
+      headerClassName: 'hosting-money-title',
+      className: 'hosting-money text-right tabular-nums',
+      sortValue: a => estimates?.get(a.id)?.amount ?? -Infinity,
+      cell: a => {
+        const estimate = estimates?.get(a.id)
+        if (!estimate) return history.isError
+          ? <Button type="button" variant="outline" size="sm" onClick={() => history.refetch()}>Повторить</Button>
+          : 'Расчёт…'
+        if (estimate.amount == null || !estimate.currency) return dataGridCellStack('—', estimate.reason)
+        return dataGridCellStack(formatCurrency(estimate.amount, estimate.currency),
+          (estimate.assumedRate ? 'По текущей ставке · ' : 'На ') + today.toLocaleDateString('ru-RU'))
       },
     },
     {
@@ -411,6 +432,9 @@ function AccountsPage() {
       sheet={
         snapshot ? (
           <ProviderAccountEditSheet
+            account={selected}
+            estimate={selected && estimates?.get(selected.id)}
+            calculatedAt={today}
             open={open}
             onOpenChange={setOpen}
             defaultValues={formDefaults}

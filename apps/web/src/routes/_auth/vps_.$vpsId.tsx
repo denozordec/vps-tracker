@@ -5,7 +5,7 @@ import { CalendarDaysIcon, ListIcon, PencilIcon } from 'lucide-react'
 import { Button } from '@cfdm/ui/components/button'
 import { Skeleton } from '@cfdm/ui/components/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@cfdm/ui/components/tabs'
-import { snapshotQueryOptions, ratesQueryOptions } from '@/queries/snapshot'
+import { inventoryQueryOptions, ratesQueryOptions, vpsHistoryQueryOptions } from '@/queries/snapshot'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
 import { QueryState } from '@/components/query-state'
@@ -19,7 +19,6 @@ import { effectiveVpsTariffCurrency, formatInProviderCurrency, vpsStatusLabel, v
 import '@/styles/vps-details.css'
 
 export const Route = createFileRoute('/_auth/vps_/$vpsId')({
-  loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(snapshotQueryOptions()),
   component: VpsDetailPage,
 })
 
@@ -27,9 +26,14 @@ const date = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', 
 
 function VpsDetailPage() {
   const { vpsId } = Route.useParams()
-  const { data: snapshot, isLoading, isError, error, refetch } = useQuery(snapshotQueryOptions())
-  const { data: rates = null } = useQuery(ratesQueryOptions(snapshot?.settings[0]?.ratesUrl))
-  const vps = snapshot?.vps.find(v => v.id === vpsId)
+  const { data: inventory, isLoading, isError, error, refetch } = useQuery(inventoryQueryOptions())
+  const { data: rates = null } = useQuery(ratesQueryOptions(inventory?.settings[0]?.ratesUrl))
+  const vps = inventory?.vps.find(v => v.id === vpsId)
+  const owned = !!vps && vps.access !== 'shared'
+  const history = useQuery({ ...vpsHistoryQueryOptions(vpsId), enabled: owned })
+  const snapshot = useMemo(() => inventory && owned && history.data
+    ? { ...inventory, ...history.data } : inventory, [inventory, owned, history.data])
+  const pendingHistory = owned && !history.data
   const detail = useMemo(() => vps && snapshot && vpsDetails(vps, snapshot, rates), [vps, snapshot, rates])
   const name = vps?.dns || vps?.ip || 'VPS'
   usePageCrumb(vps ? vps.ip || name : null)
@@ -38,10 +42,10 @@ function VpsDetailPage() {
     <PageShell className="vps-record">
       <PageHeader title={name} actions={
         <>
-          <Button size="sm" variant="outline" render={<Link to="/vps" />}>
+          <Button size="sm" variant="outline" nativeButton={false} render={<Link to="/vps" />}>
             <ListIcon data-icon="inline-start" /><span className="action-label">К списку VPS</span>
           </Button>
-          {vps && canEditVps(vps) && <Button size="sm" render={<Link to="/vps" search={{ edit: vpsId }} />}>
+          {vps && canEditVps(vps) && <Button size="sm" nativeButton={false} render={<Link to="/vps" search={{ edit: vpsId }} />}>
             <PencilIcon data-icon="inline-start" /><span className="action-label">Редактировать</span>
           </Button>}
         </>
@@ -94,12 +98,18 @@ function VpsDetailPage() {
                     {view.sync[0]?.status === 'error' && <span className="size-1.5 rounded-full bg-destructive" aria-label="Ошибка аккаунта" />}
                   </TabsTrigger>
                 </TabsList>
-                <TabsContent value="overview"><Overview detail={view} /></TabsContent>
+                {pendingHistory && (
+                  <QueryState
+                    data={history.data} isLoading={history.isPending} isError={history.isError}
+                    error={history.error} onRetry={() => history.refetch()} skeleton={<Skeleton className="h-6 w-full" />}
+                  >{() => null}</QueryState>
+                )}
+                <TabsContent value="overview"><Overview detail={view} pendingHistory={pendingHistory} /></TabsContent>
                 <TabsContent value="finance">
-                  {snapshot && <Finance detail={view} snapshot={snapshot} rates={rates} />}
+                  {!pendingHistory && snapshot && <Finance detail={view} snapshot={snapshot} rates={rates} />}
                 </TabsContent>
                 <TabsContent value="notes"><Notes detail={view} /></TabsContent>
-                <TabsContent value="sync"><Synchronization detail={view} /></TabsContent>
+                <TabsContent value="sync">{!pendingHistory && <Synchronization detail={view} />}</TabsContent>
               </Tabs>
             </>
           )

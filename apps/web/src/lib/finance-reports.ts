@@ -1,21 +1,14 @@
-import { startOfMonth, subMonths } from 'date-fns'
+import { subMonths } from 'date-fns'
 import { roundMoney } from '@cfdm/shared/utils/billing'
-import { isExpensePayment, type transactionAmounts } from './chart-analytics'
+import { financeOperations, isExpense, type FxMode } from '@cfdm/shared/utils/finance'
+import { reportPeriod } from '@cfdm/shared/utils/report-period'
+import type { transactionAmounts } from './chart-analytics'
 import { canonicalPaymentType, localDateKey, paymentTypeLabel } from './format'
-import { calendarDate } from './paid-until'
 import { NO_PROJECT_KEY, projectLookup, vpsByIdMap, type ReportsPeriod } from './project-analytics'
 import type { BalanceLedgerRow, DataSnapshot, Payment, Vps } from '@/types/entities'
 
 type Operation = Payment | BalanceLedgerRow
 type Money = ReturnType<typeof transactionAmounts>
-
-function isExpense(row: Operation) {
-  return 'direction' in row ? row.direction === 'debit' : isExpensePayment(row.type)
-}
-
-function operationKey(row: Operation) {
-  return JSON.stringify([row.providerAccountId, row.id, isExpense(row)])
-}
 
 function expenseSummary(entries: ReportEntry[], start: Date, end: Date) {
   const expenses = entries.filter(entry => isExpense(entry.row) && entry.date >= start && entry.date <= end)
@@ -28,7 +21,8 @@ function expenseSummary(entries: ReportEntry[], start: Date, end: Date) {
     months.set(key, (months.get(key) ?? 0) + value)
     total += value
   }
-  return { start, end, expenses, months, total: roundMoney(total), missing: [...missing] }
+  for (const [key, value] of months) months.set(key, roundMoney(value))
+  return { start, end, expenses, months, total: roundMoney(total), missing: [...missing].sort() }
 }
 
 type ReportEntry = {
@@ -36,6 +30,8 @@ type ReportEntry = {
   date: Date
   currency: string
   value: number
+  mode: FxMode
+  rate: number | null
   account: string
   ip: string
   project: { key: string; name: string; color?: string | null }
@@ -51,6 +47,7 @@ function breakdown(entries: ReportEntry[], group: 'project' | 'provider') {
     groups.set(item.key, bucket)
   }
   return [...groups.values()].sort((a, b) => b.expense - a.expense)
+    .map(item => ({ ...item, expense: roundMoney(item.expense) }))
 }
 
 export function financeReport(
@@ -59,23 +56,11 @@ export function financeReport(
 ) {
   const servers = vpsByIdMap(vps)
   const findProject = projectLookup(snapshot?.serverProjects ?? [])
-  const payments = snapshot?.payments ?? []
-  // Общий ID связывает зеркальные записи. Совпадения даты и суммы для этого недостаточно.
-  const rows = new Map<string, Operation>(payments.map(row => [operationKey(row), row]))
-  for (const row of snapshot?.balanceLedger ?? []) {
-    const key = operationKey(row)
-    const payment = rows.get(key)
-    if (!payment) rows.set(key, row)
-    else if (!payment.vpsId && row.vpsId) rows.set(key, { ...payment, vpsId: row.vpsId })
-  }
-  const length = period === 'all' ? 12 : parseInt(period, 10)
-  const start = startOfMonth(subMonths(today, length - 1))
-  const priorStart = subMonths(start, length)
-  const priorEnd = subMonths(today, length)
+  const { length, start, priorStart, priorEnd } = reportPeriod(period, today)
+  const rows = financeOperations(snapshot?.payments ?? [], snapshot?.balanceLedger ?? [], today,
+    period === 'all' ? undefined : priorStart)
   const entries: ReportEntry[] = []
-  for (const row of rows.values()) {
-    const date = calendarDate(row.date)
-    if (!date || date > today || (period !== 'all' && date < priorStart)) continue
+  for (const { row, date } of rows) {
     const server = row.vpsId ? servers.get(row.vpsId) : undefined
     if (projectOnly && !server) continue
     const project = server && findProject(server)
@@ -83,6 +68,7 @@ export function financeReport(
     const providerId = account?.providerId ?? server?.providerId ?? ''
     entries.push({
       row, date, value: money.transactionValue(row), currency: money.transactionCurrency(row),
+      mode: money.mode, rate: money.transactionRate(row),
       account: account?.name ?? row.providerAccountId, ip: server?.ip ?? '',
       project: project ? { key: project.id, name: project.name, color: project.color }
         : server ? { key: NO_PROJECT_KEY, name: 'Без проекта' } : { key: '__unassigned__', name: 'Без привязки к VPS' },
@@ -113,12 +99,13 @@ export function financeReport(
 }
 
 export function financeReportRows(operations: ReportEntry[], baseCurrency: string) {
-  return operations.map(({ row, date, currency, value, account, ip, project, provider }) => ({
+  return operations.map(({ row, date, currency, value, mode, rate, account, ip, project, provider }) => ({
     ID: row.id, Дата: localDateKey(date),
     Журнал: 'direction' in row ? 'Баланс' : 'Платежи',
     Операция: 'direction' in row ? (isExpense(row) ? 'Списание с баланса' : 'Приход на баланс') : paymentTypeLabel(row.type),
     Хостер: provider.name, Аккаунт: account, Проект: project.name, VPS: ip,
     Сумма: row.amount, Валюта: currency,
+    'Расчёт курса': mode === 'historical' ? 'На дату операции' : 'Текущий', Курс: rate ?? 'Нет курса',
     ['Сумма в ' + baseCurrency]: Number.isFinite(value) ? roundMoney(value) : 'Нет курса',
     Расход: isExpense(row) ? 'Да' : 'Нет',
     Заметка: row.note ?? '',

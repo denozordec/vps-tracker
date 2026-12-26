@@ -7,6 +7,29 @@ import { ensureRuntimeSchema, resetRuntimeMigrate } from './runtime-migrate.js'
 import Database from 'better-sqlite3'
 import { getSnapshot } from './repositories/snapshot.js'
 import { runWithSpace, MAIN_SPACE_ID } from './space-context.js'
+import { localDateKey } from '@cfdm/shared/utils/paid-until'
+
+it('мигрирует историю один раз без выдуманного курса или тарифа до дня наблюдения', () => {
+  const sqlite = new Database(':memory:')
+  try {
+    sqlite.exec(`
+      CREATE TABLE vps (id TEXT PRIMARY KEY, providerAccountId TEXT, dailyRate REAL, monthlyRate REAL,
+        tariffType TEXT, currency TEXT, createdAt TEXT);
+      CREATE TABLE payments (id TEXT PRIMARY KEY, providerAccountId TEXT, date TEXT, currency TEXT, amount REAL);
+      INSERT INTO vps VALUES ('v', NULL, 10, NULL, 'daily', 'RUB', '2020-01-01');
+      INSERT INTO payments VALUES ('p', NULL, '2020-01-01', 'USD', 10);
+    `)
+    ensureRuntimeSchema(sqlite)
+    resetRuntimeMigrate()
+    ensureRuntimeSchema(sqlite)
+    expect(sqlite.prepare('SELECT fxRate, fxBase, fxDate, fxSource, amount FROM payments').all())
+      .toEqual([{ fxRate: null, fxBase: null, fxDate: null, fxSource: null, amount: 10 }])
+    expect(sqlite.prepare('SELECT effectiveFrom, dailyRate, source FROM vps_tariff_history').all())
+      .toEqual([{ effectiveFrom: localDateKey(), dailyRate: 10, source: 'migration' }])
+  } finally {
+    sqlite.close()
+  }
+})
 
 describe('ensureRuntimeSchema (empty DB)', () => {
   let dir: string

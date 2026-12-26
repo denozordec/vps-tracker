@@ -1,4 +1,4 @@
-import { getDb, getSqlite, schema, consolidateAllProviderApiSources, MAIN_SPACE_ID } from '@cfdm/db'
+import { getDb, getSqlite, schema, consolidateAllProviderApiSources, MAIN_SPACE_ID, seedTariffHistory, withFinanceSource } from '@cfdm/db'
 import { InvalidBackupError } from './backup-full.js'
 
 const legacyFields = {
@@ -15,6 +15,10 @@ const legacyFields = {
 }
 
 export function importJsonSnapshot(payload: Record<string, unknown>): void {
+  withFinanceSource('restore', () => restoreLegacySnapshot(payload))
+}
+
+function restoreLegacySnapshot(payload: Record<string, unknown>) {
   const data = {} as Record<keyof typeof legacyFields, Record<string, unknown>[]>
   for (const key of Object.keys(legacyFields) as (keyof typeof legacyFields)[]) {
     const raw = payload[key]
@@ -36,7 +40,8 @@ export function importJsonSnapshot(payload: Record<string, unknown>): void {
   sqlite.exec('BEGIN')
   try {
     // У копий v1 только одно пространство. Остальные не входят в область восстановления.
-    for (const table of ['sync_log', 'tariff_sync_options', 'active_tariffs', 'balance_ledger',
+    for (const table of ['financial_plans', 'vps_tariff_history', 'fx_rates',
+      'sync_log', 'tariff_sync_options', 'active_tariffs', 'balance_ledger',
       'payments', 'vps', 'provider_accounts', 'server_projects', 'providers', 'settings']) {
       sqlite.prepare(`DELETE FROM ${table} WHERE spaceId = ?`).run(MAIN_SPACE_ID)
     }
@@ -270,6 +275,7 @@ export function importJsonSnapshot(payload: Record<string, unknown>): void {
         .run()
     }
 
+    seedTariffHistory(sqlite, MAIN_SPACE_ID)
     sqlite.exec('COMMIT')
   } catch (err) {
     sqlite.exec('ROLLBACK')

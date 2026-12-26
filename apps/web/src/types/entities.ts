@@ -89,7 +89,16 @@ export interface Vps {
   spaceId?: string
 }
 
-export interface Payment {
+interface TransactionRate {
+  serviceFrom?: string | null
+  serviceUntil?: string | null
+  fxBase?: string | null
+  fxRate?: number | null
+  fxSource?: string | null
+  fxDate?: string | null
+}
+
+export interface Payment extends TransactionRate {
   id: string
   externalId?: string
   type: PaymentType | 'topup'
@@ -101,7 +110,7 @@ export interface Payment {
   note?: string
 }
 
-export interface BalanceLedgerRow {
+export interface BalanceLedgerRow extends TransactionRate {
   id: string
   type: string
   providerAccountId: string

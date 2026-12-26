@@ -1,10 +1,10 @@
 import { addDays, isSameDay } from 'date-fns'
-import { roundMoney } from '@cfdm/shared/utils/billing'
+import { hasTariffRate, roundMoney } from '@cfdm/shared/utils/billing'
 import { providerByIdMap } from '@/lib/billmanager'
 import {
   convertVpsMonthlyBurnToBase, effectiveVpsTariffCurrency, localDateKey, tariffTypeLabel, vpsTariffRateAmount,
 } from '@/lib/format'
-import { calendarDaysBetween, paidUntilDates } from '@/lib/paid-until'
+import { calendarDaysBetween, paidUntilDates, type PaidUntilContext } from '@/lib/paid-until'
 import { NO_PROJECT_KEY, projectLookup } from '@/lib/project-analytics'
 import type { DataSnapshot, RatesData, Vps } from '@/types/entities'
 
@@ -23,14 +23,18 @@ interface RenewalDay {
   date: Date
   days: number
   tone: keyof typeof renewalTones
-  rows: { vps: Vps; provider?: string; account?: string; project?: string; currency: string; cost: number }[]
+  rows: {
+    vps: Vps; provider?: string; account?: string; project?: string; currency: string; cost: number
+    missing?: 'rate' | 'currency' | 'fx'
+  }[]
 }
 
 export function buildRenewalSchedule(
   data: DataSnapshot, rates: RatesData | null, today: Date, horizon: number, filters: RenewalFilters = {},
+  estimates?: PaidUntilContext['estimates'],
 ) {
   // Срок суточных VPS зависит от расхода всего аккаунта, включая другие проекты.
-  const dates = paidUntilDates({ ...data, rates, now: today })
+  const dates = paidUntilDates({ ...data, rates, now: today, estimates })
   const providers = providerByIdMap(data.providers)
   const accounts = new Map(data.providerAccounts.map(a => [a.id, a.name]))
   const projectFor = projectLookup(data.serverProjects ?? [])
@@ -70,10 +74,14 @@ export function buildRenewalSchedule(
       group = { date, days, tone, rows: [] }
       byDate.set(key, group)
     }
+    const currency = vps.currency?.trim() || provider?.baseCurrency?.trim()
+      ? effectiveVpsTariffCurrency(vps, provider) : 'XXX'
+    const cost = convertVpsMonthlyBurnToBase(vps, provider, data.settings, rates)
+    const missing = !hasTariffRate(vps) ? 'rate' : currency === 'XXX' ? 'currency'
+      : !Number.isFinite(cost) ? 'fx' : undefined
     group.rows.push({
       vps, provider: provider?.name, account, project: project?.name || vps.project?.trim(),
-      currency: effectiveVpsTariffCurrency(vps, provider),
-      cost: roundMoney(convertVpsMonthlyBurnToBase(vps, provider, data.settings, rates)),
+      currency, missing, cost: missing ? NaN : cost,
     })
   }
 
@@ -93,19 +101,20 @@ export function buildRenewalSchedule(
   }
   return {
     today, end: addDays(today, horizon), calendar, groups, rows, undated, tabCounts, ...counts,
-    count: rows.length, total: roundMoney(total), missingRates, amounts, baseCurrency: data.settings[0]?.baseCurrency || 'RUB',
+    count: rows.length, total: roundMoney(total), missingRates, baseCurrency: data.settings[0]?.baseCurrency || 'RUB',
+    amounts: { overdue: roundMoney(amounts.overdue), soon: roundMoney(amounts.soon), later: roundMoney(amounts.later) },
   }
 }
 
 export type RenewalSchedule = ReturnType<typeof buildRenewalSchedule>
 
 export function renewalCsvRows(plan: RenewalSchedule, baseCurrency: string) {
-  return plan.rows.map(({ date, days, tone, vps, provider, account, project, currency, cost }) => ({
+  return plan.rows.map(({ date, days, tone, vps, provider, account, project, currency, cost, missing }) => ({
     'Срок': localDateKey(date), 'Дней до срока': days, 'Срочность': renewalTones[tone],
     'ID VPS': vps.id, 'Сервер': vps.dns || vps.ip || vps.id, IP: vps.ip,
     'Хостер': provider || vps.providerId, 'Аккаунт': account || vps.providerAccountId, 'ID аккаунта': vps.providerAccountId,
     'Проект': project || 'Без проекта', 'Тариф': tariffTypeLabel(vps.tariffType),
-    'Ставка': vpsTariffRateAmount(vps), 'Валюта тарифа': currency,
+    'Ставка': missing === 'rate' ? '' : vpsTariffRateAmount(vps), 'Валюта тарифа': currency === 'XXX' ? '' : currency,
     ['Прогноз за месяц в ' + baseCurrency.toUpperCase()]: Number.isFinite(cost) ? cost : '',
   }))
 }

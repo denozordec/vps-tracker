@@ -149,7 +149,62 @@ export const vps = sqliteTable('vps', {
   vps_account: index('vps_account').on(t.providerAccountId),
 }))
 
+export const vpsTariffHistory = sqliteTable('vps_tariff_history', {
+  spaceId: text('spaceId').notNull().references(() => spaces.id),
+  vpsId: text('vpsId').notNull().references(() => vps.id, { onDelete: 'cascade' }),
+  effectiveFrom: text('effectiveFrom').notNull(),
+  tariffType: text('tariffType'),
+  dailyRate: real('dailyRate'),
+  monthlyRate: real('monthlyRate'),
+  currency: text('currency'),
+  source: text('source', { enum: ['manual', 'sync', 'migration'] }).notNull(),
+}, (t) => ({
+  start: uniqueIndex('tariff_history_start').on(t.spaceId, t.vpsId, t.effectiveFrom),
+}))
+
+export const financialPlans = sqliteTable('financial_plans', {
+  id: text('id').primaryKey(),
+  spaceId: text('spaceId').notNull().references(() => spaces.id),
+  kind: text('kind', { enum: ['payment', 'ledger'] }).notNull(),
+  type: text('type').notNull(),
+  date: text('date').notNull(),
+  amount: real('amount').notNull(),
+  currency: text('currency').notNull(),
+  providerAccountId: text('providerAccountId').notNull().references(() => providerAccounts.id),
+  direction: text('direction'),
+  vpsId: text('vpsId').references(() => vps.id, { onDelete: 'set null' }),
+  note: text('note'),
+  status: text('status', { enum: ['planned', 'posted', 'cancelled'] }).notNull().default('planned'),
+  postedId: text('postedId'),
+  serviceFrom: text('serviceFrom'),
+  serviceUntil: text('serviceUntil'),
+}, (t) => ({
+  posted: uniqueIndex('financial_plans_posted').on(t.spaceId, t.kind, t.postedId),
+  due: index('financial_plans_due').on(t.spaceId, t.status, t.date),
+}))
+
+export const fxRates = sqliteTable('fx_rates', {
+  spaceId: text('spaceId').notNull().references(() => spaces.id),
+  date: text('date').notNull(),
+  base: text('base').notNull(),
+  rates: text('rates').notNull(),
+}, (t) => ({
+  day: uniqueIndex('fx_rates_day').on(t.spaceId, t.date),
+}))
+
+function transactionColumns() {
+  return {
+    serviceFrom: text('serviceFrom'),
+    serviceUntil: text('serviceUntil'),
+    fxRate: real('fxRate'),
+    fxBase: text('fxBase'),
+    fxSource: text('fxSource', { enum: ['identity', 'provider', 'global'] }),
+    fxDate: text('fxDate'),
+  }
+}
+
 export const payments = sqliteTable('payments', {
+  ...transactionColumns(),
   id: text('id').primaryKey(),
   spaceId: text('spaceId')
     .notNull()
@@ -165,9 +220,12 @@ export const payments = sqliteTable('payments', {
 }, (t) => ({
   payments_account: index('payments_account').on(t.providerAccountId),
   payments_space_date: index('payments_space_date').on(t.spaceId, t.date),
+  pendingFx: index('payments_pending_fx').on(t.spaceId, t.fxDate)
+    .where(sql`${t.fxRate} is null and ${t.fxDate} is not null`),
 }))
 
 export const balanceLedger = sqliteTable('balance_ledger', {
+  ...transactionColumns(),
   id: text('id').primaryKey(),
   spaceId: text('spaceId')
     .notNull()
@@ -183,7 +241,10 @@ export const balanceLedger = sqliteTable('balance_ledger', {
   note: text('note'),
 }, (t) => ({
   ledger_space_date: index('ledger_space_date').on(t.spaceId, t.date),
-  ledger_space_account_currency: index('ledger_space_account_currency').on(t.spaceId, t.providerAccountId, t.currency, t.direction, t.amount),
+  ledger_space_account_currency_date: index('ledger_space_account_currency_date')
+    .on(t.spaceId, t.providerAccountId, t.currency, t.direction, t.amount, t.date),
+  pendingFx: index('balance_ledger_pending_fx').on(t.spaceId, t.fxDate)
+    .where(sql`${t.fxRate} is null and ${t.fxDate} is not null`),
 }))
 
 export const settings = sqliteTable('settings', {

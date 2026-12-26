@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeDb, getSqlite, runWithSpace } from '@cfdm/db'
 import { resetTestDb } from '@cfdm/db/test-setup'
+import { spacesRepository } from '@cfdm/db/repositories/spaces'
 import { createConnection } from 'node:net'
 import { listRecentHealthChecks, runVpsUptimeChecks } from './uptime-check.js'
 
@@ -18,6 +19,7 @@ describe('uptime', () => {
   afterEach(closeDb)
 
   it('проверяет только активные VPS своего пространства и не смешивает историю', async () => {
+    spacesRepository.create({ id: 'other', name: 'Other', slug: 'other' })
     getSqlite().exec(`
       INSERT INTO vps (id, spaceId, status, monitoringEnabled, ip, last_health_status) VALUES
         ('a','space-main','active',1,'192.0.2.1','down'),

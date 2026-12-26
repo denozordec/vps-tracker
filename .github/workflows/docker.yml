@@ -30,6 +30,48 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
 
+  benchmark:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: benchmark-base
+          persist-credentials: false
+      - name: Build base API
+        working-directory: benchmark-base
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @cfdm/api build
+      - name: Measure base
+        run: node apps/api/scripts/benchmark.js --root benchmark-base --out benchmark-base.json
+      - name: Build PR API
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @cfdm/api build
+      - name: Measure PR and compare
+        run: node apps/api/scripts/benchmark.js --compare benchmark-base.json --out benchmark-pr.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-benchmark
+          path: |
+            benchmark-base.json
+            benchmark-pr.json
+
   build:
     needs: test
     runs-on: ubuntu-latest

@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import type { FxMode } from '@cfdm/shared/utils/finance'
 import { ArrowUpRightIcon, CopyIcon } from 'lucide-react'
 
 import { Button } from '@cfdm/ui/components/button'
@@ -15,6 +16,7 @@ interface TransactionSheetProps {
   row: Payment | BalanceLedgerRow | null
   snapshot: DataSnapshot
   rates: RatesData | null
+  mode?: FxMode
   onClose: () => void
 }
 
@@ -33,10 +35,10 @@ function Identifier({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function TransactionSheet({ row, snapshot, rates, onClose }: TransactionSheetProps) {
+export function TransactionSheet({ row, snapshot, rates, mode, onClose }: TransactionSheetProps) {
   if (!row) return null
   const { Icon, label } = journalOperation(row)
-  const { accounts, providerById, transactionCurrency, transactionValue } = transactionAmounts(snapshot, rates)
+  const { accounts, providerById, transactionCurrency, transactionValue } = transactionAmounts(snapshot, rates, mode)
   const currency = transactionCurrency(row)
   const base = toIsoCurrency(snapshot.settings[0]?.baseCurrency || 'RUB')
   const account = accounts.get(row.providerAccountId)
@@ -63,7 +65,7 @@ export function TransactionSheet({ row, snapshot, rates, onClose }: TransactionS
               </div>
               {currency !== base && (
                 <div>
-                  <dt>В базовой валюте · {base}</dt>
+                  <dt>{mode === 'historical' ? 'На дату операции' : 'В базовой валюте'} · {base}</dt>
                   <dd>{journalAmount(row, base, transactionValue(row))}</dd>
                 </div>
               )}
@@ -72,6 +74,10 @@ export function TransactionSheet({ row, snapshot, rates, onClose }: TransactionS
           <DetailPanel.Section title="Реквизиты">
             <dl className="transaction-facts">
               <Identifier label="ID операции" value={row.id} />
+              {row.serviceFrom && row.serviceUntil && <div>
+                <dt>Период услуги</dt>
+                <dd>{journalDate(row.serviceFrom)} – {journalDate(row.serviceUntil)}</dd>
+              </div>}
               {'externalId' in row && row.externalId && <Identifier label="ID у хостера" value={row.externalId} />}
               <div><dt>Провайдер</dt><dd>{provider?.name || '—'}</dd></div>
               <div><dt>Аккаунт</dt><dd>{account?.name || row.providerAccountId || '—'}</dd></div>
